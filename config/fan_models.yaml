@@ -1,0 +1,85 @@
+# ---------------------------------------------------------------------------
+# Fan models (read-only Modbus RTU monitoring)
+#
+# Built-in models live here. To add another manufacturer/model, or to change one,
+# add a `fan_models:` section to the test profile using the same format; entries
+# there are merged over these (same key = override).
+#
+# Point fields:
+#   register   Modbus register address as sent on the wire (0-based, e.g. 0xD010)
+#   type       input (FC4) | holding (FC3)
+#   kind       value    -> raw * scale + offset           (signed: true for int16)
+#              relative -> raw / full_scale * <ref point value>
+#              bits     -> bit field; bits: {bit number: name}; ignore: [bit numbers]
+#              enum     -> values: {raw: text}
+#   unit, format (hex), expect (raw value expected; mismatch = warning)
+#
+# Model fields:
+#   speed_point      point compared against the expected rpm in the speed test
+#   max_speed_point  point giving the rpm at 100 % (used when fans.max_rpm: auto)
+#   fault_points     bit fields: any active bit = FAIL
+#   warning_points   bit fields: any active bit = WARN
+#   max_regs_per_read  largest block read in one request
+# ---------------------------------------------------------------------------
+
+ebmpapst:
+  manufacturer: ebm-papst
+  name: "ebm-papst EC fan (MODBUS parameter spec, product range)"
+  max_regs_per_read: 8
+  speed_point: speed
+  max_speed_point: max_speed
+  fault_points: [motor_status]
+  warning_points: [warning]
+  points:
+    identification: {register: 0xD000, type: input, name: "Identification", format: hex, expect: 0x0013}
+    max_speed:      {register: 0xD119, type: holding, name: "Max. speed (100 %)", unit: rpm}
+    speed:          {register: 0xD010, type: input, kind: relative, full_scale: 64000, ref: max_speed,
+                     name: "Actual speed", unit: rpm}
+    motor_status:
+      register: 0xD011
+      type: input
+      kind: bits
+      name: "Motor status"
+      bits: {0: "PHA phase failure / line undervoltage", 2: "TFE output stage overheated",
+             3: "SKF master/slave communication error", 4: "FB fan bad (general error)",
+             5: "TFM motor overheated", 6: "HLL hall sensor error", 7: "BLK motor blocked",
+             8: "n_Limit speed limit exceeded", 10: "RL_Cal rotor position calibration error",
+             12: "UzLow DC-link undervoltage"}
+    warning:
+      register: 0xD012
+      type: input
+      kind: bits
+      name: "Warning"
+      bits: {0: "I_Limit current limitation", 1: "L_high line impedance too high",
+             2: "P_Limit power limiter active", 3: "TE_high output stage temp high",
+             4: "TM_high motor temp high", 5: "TEI_high electronics temp high",
+             6: "UzLow DC-link voltage low", 7: "Braking mode",
+             8: "RL_Cal rotor calibration in progress", 9: "n_Low speed below monitoring limit",
+             10: "OpenCir open circuit at set-value input", 12: "UzHigh DC-link voltage high",
+             14: "UeHigh line voltage high", 15: "LRF shedding function active"}
+    module_temp:      {register: 0xD015, type: input, name: "Module temperature", unit: "°C", signed: true}
+    motor_temp:       {register: 0xD016, type: input, name: "Motor temperature", unit: "°C", signed: true}
+    electronics_temp: {register: 0xD017, type: input, name: "Electronics temperature", unit: "°C", signed: true}
+    direction:        {register: 0xD018, type: input, kind: enum, name: "Direction of rotation",
+                       values: {0: "counter-clockwise", 1: "clockwise"}}
+    modulation:       {register: 0xD019, type: input, name: "Modulation level", unit: "%", scale: 0.0015259}
+    set_value:        {register: 0xD01A, type: input, kind: relative, full_scale: 64000, ref: max_speed,
+                       name: "Current set value (speed-control mode)", unit: rpm}
+    enable_state:     {register: 0xD01C, type: input, kind: enum, name: "Enable input",
+                       values: {0: "disabled (motor stop)", 1: "enabled"}}
+    power:            {register: 0xD027, type: input, name: "Power", unit: W}
+    set_value_source: {register: 0xD028, type: input, kind: enum, name: "Set value source",
+                       values: {0: "Analog Ain1", 1: "RS485", 2: "Analog Ain2", 3: "PWM PWMin3"}}
+
+# Example of a different make - copy into the profile's fan_models: section and edit.
+generic-example:
+  manufacturer: Example
+  name: "Generic fan: speed in rpm at input register 0, fault code at 1"
+  max_regs_per_read: 2
+  speed_point: speed
+  fault_points: [fault]
+  warning_points: []
+  points:
+    speed: {register: 0, type: input, name: "Actual speed", unit: rpm}
+    fault: {register: 1, type: input, kind: bits, name: "Fault code",
+            bits: {0: "fault bit 0", 1: "fault bit 1", 2: "fault bit 2", 3: "fault bit 3"}}

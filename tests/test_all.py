@@ -1,0 +1,293 @@
+import asyncio
+import os
+import socket
+import tempfile
+import threading
+import time
+
+import pytest
+
+os.environ["DATA_DIR"] = tempfile.mkdtemp()
+
+from app import storage, wago  # noqa: E402
+from app.catalog import build_process_image, decode_module  # noqa: E402
+from app.modbus_tcp import ModbusTcpClient  # noqa: E402
+from app.profile import load_profile_text, parse_profile  # noqa: E402
+from app.rtu import RtuMaster, RtuTimeout, add_crc, check_crc, crc16, transport_for  # noqa: E402
+from app.sequence import RunManager  # noqa: E402
+from app.fans import FanReader, load_models  # noqa: E402
+from app.modbus_tcp import ConnectionPool  # noqa: E402
+from simulator import sim  # noqa: E402
+
+
+# ---------------------------------------------------------------- unit tests
+
+def test_crc_known_frame():
+    assert add_crc(bytes.fromhex("01030000000A")) == bytes.fromhex("01030000000AC5CD")
+    assert check_crc(bytes.fromhex("01030000000AC5CD"))
+    assert crc16(b"") == 0xFFFF
+
+
+def test_decode_digital_codes():
+    m = decode_module(1, 0x8401)
+    assert (m.kind, m.key, m.in_bits, m.out_bits) == ("DI", "DI4", 4, 0)
+    m = decode_module(2, 0x8202)
+    assert (m.kind, m.key, m.in_bits, m.out_bits) == ("DO", "DO2", 0, 2)
+    m = decode_module(3, 0x8203)
+    assert m.kind == "DIO"
+
+
+def test_decode_complex_and_override():
+    assert decode_module(1, 461).kind == "AI"
+    assert decode_module(1, 559).kind == "AO"
+    m = decode_module(1, 652)
+    assert (m.kind, m.in_words, m.out_words) == ("SPECIAL", 24, 24)
+    m = decode_module(1, 652, {"750-652": {"in_words": 12, "out_words": 12}})
+    assert m.in_words == 12
+    assert decode_module(1, 999).kind == "UNKNOWN"
+
+
+def test_process_image_layout():
+    mods = [decode_module(i + 1, c) for i, c in enumerate(sim.LAYOUT)]
+    img = build_process_image(mods)
+    # 2+2+4 AI words + 24 serial = 32 in; 4 AO + 24 serial = 28 out
+    assert img["analog_in_words"] == 32 and img["analog_out_words"] == 28
+    assert img["digital_in_bits"] == 16 and img["digital_out_bits"] == 8
+    serial = mods[7]
+    assert serial.in_word_offset == 8 and serial.out_word_offset == 4
+    assert mods[2].do_offset == 0 and mods[1].di_offset == 8
+
+
+def test_default_profile_valid():
+    p = parse_profile(load_profile_text())
+    assert p.expected_layout[-1] == "750-652"
+    assert len(p.fans.devices) == 3
+
+
+# --------------------------------------------------------- simulator fixture
+
+def _free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+@pytest.fixture(scope="module")
+def sim_nodes():
+    base = _free_port()
+    while True:  # need 5 consecutive free ports
+        try:
+            socks = []
+            for i in range(5):
+                s = socket.socket()
+                s.bind(("127.0.0.1", base + i))
+                socks.append(s)
+            for s in socks:
+                s.close()
+            break
+        except OSError:
+            for s in socks:
+                s.close()
+            base = _free_port()
+    loop = asyncio.new_event_loop()
+    t = threading.Thread(target=lambda: loop.run_until_complete(sim.main_async(5, base)), daemon=True)
+    t.start()
+    for _ in range(50):
+        try:
+            socket.create_connection(("127.0.0.1", base), 0.2).close()
+            break
+        except OSError:
+            time.sleep(0.1)
+    return [f"127.0.0.1:{base + i}" for i in range(5)]
+
+
+def _client(addr):
+    host, port = addr.split(":")
+    return ModbusTcpClient(host, int(port))
+
+
+def test_scan(sim_nodes):
+    c = _client(sim_nodes[0])
+    sc = wago.scan(c, sim_nodes[0])
+    assert sc.coupler["part"] == "750-362"
+    assert sc.layout_keys() == ["DI8", "DI8", "DO8", "750-461", "750-461", "750-455", "750-559", "750-652"]
+    assert sc.warnings == []
+
+
+def test_io_read_write(sim_nodes):
+    c = _client(sim_nodes[0])
+    sc = wago.scan(c, sim_nodes[0])
+    do = sc.module(3)
+    wago.write_do(c, do, 1, True)            # DO 3.2 is looped back to DI 2.1 in the simulator
+    time.sleep(0.05)
+    assert wago.read_do(c, sc, do, 1)
+    assert wago.read_di(c, sc, sc.module(2), 0)
+    ao = sc.module(7)
+    wago.write_ao(c, ao, 0, 12345)
+    assert wago.read_ao(c, ao, 0) == 12345
+    inp, out = wago.read_images(c, sc)
+    io = wago.decode_io(sc, inp, out)
+    rtd = io[3]["ai"][0]
+    assert 20 < rtd["eng"] < 30
+    wago.all_outputs_off(c, sc)
+    assert not wago.read_do(c, sc, do, 1)
+
+
+def test_rtu_through_652(sim_nodes):
+    c = _client(sim_nodes[0])
+    sc = wago.scan(c, sim_nodes[0])
+    m = RtuMaster(transport_for(c, sc.serial_modules()[0]), timeout=1.0)
+    assert m.read_input_registers(2, 0xD000, 1) == [0x0013]       # ebm-papst identification
+    assert m.read_holding_registers(3, 0xD119, 1) == [3000]
+    with pytest.raises(RtuTimeout):
+        m.read_input_registers(9, 0xD000, 1)                       # no slave 9
+
+
+def test_fan_models_valid():
+    models = load_models()
+    assert "ebmpapst" in models and "generic-example" in models
+    with pytest.raises(ValueError):
+        load_models({"bad": {"speed_point": "x", "points": {"y": {"register": 1}}}})
+
+
+def test_fan_reader_follows_ao(sim_nodes):
+    c = _client(sim_nodes[0])
+    sc = wago.scan(c, sim_nodes[0])
+    reader = FanReader(RtuMaster(transport_for(c, sc.serial_modules()[0]), timeout=1.0),
+                       load_models()["ebmpapst"])
+    snap = reader.read(1)
+    assert snap["identification"]["severity"] is None
+    assert snap["max_speed"]["value"] == 3000
+    assert snap["motor_status"]["text"] == "OK"
+    wago.write_ao(c, sc.module(7), 1, 16384)                      # AO 7.2 -> fan 1 at 50 %
+    time.sleep(9)
+    assert abs(reader.speed(1) - 1500) < 100
+    wago.write_ao(c, sc.module(7), 1, 0)
+
+
+def test_full_sequence(sim_nodes):
+    text = load_profile_text().replace("settle_s: 15", "settle_s: 4").replace("on_time_s: 0.5", "on_time_s: 0.05")
+    text = text.replace("feedback: []\n  #  - {do:", "feedback:\n    - {do: {module: 3, channel: 2}, di: {module: 2, channel: 1}}\n  #  - {do:")
+    p = parse_profile(text)
+    assert p.digital_outputs.feedback
+    nodes = [{"id": storage.add_node(f"Node {i + 1}", a), "name": f"Node {i + 1}", "address": a}
+             for i, a in enumerate(sim_nodes)]
+    nodes = storage.list_nodes()
+    rm = RunManager(ConnectionPool())
+    run_id = rm.start(nodes, p, text, "pytest", "")
+    deadline = time.time() + 120
+    while storage.get_run(run_id)["status"] == "running":
+        assert time.time() < deadline
+        time.sleep(0.5)
+    problems = storage.get_results(run_id, only_problems=True)
+    by_node = {}
+    for r in problems:
+        by_node.setdefault(r["node_name"], []).append(r)
+    assert "Node 1" not in by_node, by_node.get("Node 1")
+    assert any("Fan 3 @" in r["item"] and r["status"] == "FAIL" for r in by_node["Node 2"])   # slow fan
+    assert any("Warning" in r["item"] and "P_Limit" in r["actual"] for r in by_node["Node 2"])
+    assert any("Fan 2" in r["item"] and "communication" in r["item"] for r in by_node["Node 3"])
+    items4 = " ".join(r["item"] for r in by_node["Node 4"])
+    assert "PT3" in items4 and "Leak" in items4
+    sensor4 = [r for r in by_node["Node 4"] if r["step"] == "sensor diagnostics"]
+    assert {r["item"].split(" (")[0] for r in sensor4} == {"PT3 inlet air", "Return pressure"}
+    assert all(r["status"] == "FAIL" for r in sensor4)
+    assert storage.get_run(run_id)["summary"]["sensor_faults"] == 2
+    assert any(r["step"] == "layout" for r in by_node["Node 5"])
+    all_rows = storage.get_results(run_id)
+    fan_pass = [r for r in all_rows if r["node_name"] == "Node 1" and r["step"] == "fans" and "@" in r["item"]]
+    assert len(fan_pass) == 9 and all(r["status"] == "PASS" for r in fan_pass)
+    assert any(r["status"] == "PASS" and "feedback verified" in r["actual"] for r in all_rows)
+
+
+# ------------------------------------------------------------ web API tests
+
+def test_simulate_address_and_api():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    with TestClient(app) as client:
+        r = client.post("/api/node/scan", json={"address": "simulate"})
+        assert r.status_code == 200, r.text
+        assert r.json()["coupler"]["part"] == "750-362"
+        assert len(r.json()["modules"]) == 8
+        r = client.post("/api/node/scan", json={"address": "simulate5"})   # swapped-module scenario
+        assert r.json()["layout_match"] is False
+        io = client.get("/api/node/io", params={"address": "simulate"}).json()
+        assert io["modules"][3]["ai"][0]["eng"] > 15
+        assert io["coupler"]["ok"] is True
+        r = client.post("/api/node/scan", json={"address": "simulate6"}).json()
+        st = r["coupler"]["status"]
+        assert (st["code"], st["arg"], st["ok"]) == (4, 6, False)
+        assert "after I/O module 6" in st["detail"]
+        io = client.get("/api/node/io", params={"address": "simulate6"}).json()
+        assert io["coupler"]["blink"] == "4 – 6"
+
+
+def test_blink_code_descriptions():
+    from app.coupler_errors import describe
+    assert describe(0, 0)["ok"]
+    assert describe(6, 7)["detail"] == "Duplicate IP address in the network"
+    assert describe(3, 0)["blink"] == "3"
+    assert "Unknown" in describe(42, 1)["title"]
+
+
+def test_settings_logo_and_pdf(sim_nodes):
+    import base64
+    from fastapi.testclient import TestClient
+    from app.main import app
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+    with TestClient(app) as client:
+        r = client.put("/api/settings", json={"site_name": "Test Site", "digital_parts": {"DI8": "750-1415"}})
+        assert r.json()["site_name"] == "Test Site" and r.json()["digital_parts"]["DI8"] == "750-1415"
+        r = client.post("/api/settings/logo", json={"filename": "logo.png",
+                                                    "data": "data:image/png;base64," + base64.b64encode(png).decode()})
+        assert r.status_code == 200
+        assert client.get("/api/logo").content == png
+        assert client.post("/api/settings/logo", json={"filename": "x.exe", "data": "AA=="}).status_code == 400
+        runs = storage.list_runs()
+        assert runs, "test_full_sequence must have created a run"
+        pdf = client.get(f"/api/runs/{runs[0]['id']}/pdf")
+        assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+        full = client.get(f"/api/runs/{runs[0]['id']}/pdf", params={"full": "true"})
+        assert len(full.content) > len(pdf.content)
+        client.delete("/api/settings/logo")
+        assert client.get("/api/logo").status_code == 404
+
+
+def test_channel_diag_rules():
+    from app.catalog import channel_diag
+    assert channel_diag(8500, "rtd")["code"] == "wire_break"
+    assert channel_diag(0x8001, "rtd")["code"] == "short"
+    assert channel_diag(0xF830, "rtd")["code"] == "short"        # -2000 = -200.0 degC limit
+    assert channel_diag(235, "rtd") is None                       # 23.5 degC
+    assert channel_diag(0x0003, "lowbits_4_20")["code"] == "wire_break"
+    assert channel_diag(0x7FFB, "lowbits_4_20")["code"] == "overrange"
+    assert channel_diag(0x7FF9, "lowbits_4_20")["code"] == "overrange"
+    assert channel_diag(0x4000, "lowbits_4_20") is None          # 12 mA
+    assert channel_diag(0x0000, "lowbits_4_20") is None          # exactly 4 mA
+    assert channel_diag(8500, "") is None
+
+
+def test_simulator_layout_api():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    with TestClient(app) as client:
+        r = client.get("/api/sim").json()
+        assert r["is_default"] and r["layout"] == r["default"]
+        assert any(o["key"] == "750-652" for o in r["options"])
+        layout = ["DI16", "DO4", "750-460", "750-455", "750-550", "750-652"]
+        assert client.post("/api/sim/preview", json={"layout": layout}).json()["image"]["digital_in_bits"] == 16
+        assert client.put("/api/sim", json={"layout": ["DI8", "750-999"]}).status_code == 400
+        assert client.put("/api/sim", json={"layout": ["XX"]}).status_code == 400
+        r = client.put("/api/sim", json={"layout": layout})
+        assert r.status_code == 200 and r.json()["layout"] == layout
+        scan = client.post("/api/node/scan", json={"address": "simulate"}).json()
+        assert [m["key"] for m in scan["modules"]] == layout
+        io = client.get("/api/node/io", params={"address": "simulate"}).json()
+        assert 15 < io["modules"][2]["ai"][0]["eng"] < 40           # 750-460 Pt100 reads a temperature
+        r = client.delete("/api/sim").json()
+        assert r["is_default"]
+        scan = client.post("/api/node/scan", json={"address": "simulate"}).json()
+        assert len(scan["modules"]) == 8

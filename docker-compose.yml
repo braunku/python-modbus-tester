@@ -1,0 +1,24 @@
+services:
+  tester:
+    build: .
+    image: wago-node-tester:latest
+    container_name: wago-node-tester
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      TZ: ${TZ:-UTC}     # time zone for report timestamps, e.g. TZ=America/Chicago
+    volumes:
+      - tester-data:/data          # profile.yaml + tester.db (nodes, runs, results)
+
+  # Optional: simulated nodes for training / demo without hardware.
+  #   docker compose --profile sim up -d
+  # then add nodes with address  simulator:5020 ... simulator:5024
+  simulator:
+    image: wago-node-tester:latest
+    profiles: ["sim"]
+    command: ["python", "-m", "simulator.sim", "--nodes", "5", "--base-port", "5020"]
+    depends_on: [tester]
+
+volumes:
+  tester-data:

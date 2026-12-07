@@ -1,0 +1,221 @@
+"""WAGO 750-362 Modbus TCP coupler access: K-bus scan, process image, I/O."""
+from __future__ import annotations
+
+import time
+from typing import Optional
+
+from .catalog import (KIND_AI, KIND_AO, KIND_DI, KIND_DIO, KIND_DO, KIND_SPECIAL,
+                      KIND_UNKNOWN, Module, build_process_image, channel_diag, decode_module,
+                      raw_to_eng)
+from .modbus_tcp import ModbusError, ModbusTcpClient
+
+# Register addresses (WAGO 750-3xx Modbus TCP coupler register map)
+REG_MODULE_IDS = (0x2030, 0x2031, 0x2032, 0x2033)  # coupler + modules 1-64, 65-128, ...
+REG_CNF_ANALOG_OUT = 0x1022    # size of word (analog/complex) output image
+REG_CNF_ANALOG_IN = 0x1023     # size of word (analog/complex) input image
+REG_CNF_DIGITAL_OUT = 0x1024   # number of digital output bits
+REG_CNF_DIGITAL_IN = 0x1025    # number of digital input bits
+REG_FW_REVISION = 0x2010
+REG_SERIES = 0x2011
+REG_ITEM = 0x2012
+REG_FW_MAJOR = 0x2013
+REG_FW_MINOR = 0x2014
+REG_WATCHDOG_TIME = 0x1000
+OUTPUT_READBACK_OFFSET = 0x0200   # FC3 at 0x0200+ reads back the output image
+
+COLORS = {KIND_DI: "yellow", KIND_DO: "red", KIND_DIO: "orange", KIND_AI: "green",
+          KIND_AO: "blue", KIND_SPECIAL: "grey", KIND_UNKNOWN: "grey"}
+
+
+class NodeScan:
+    def __init__(self, address: str, coupler: dict, modules: list[Module], image: dict,
+                 warnings: list[str]):
+        self.address, self.coupler, self.modules = address, coupler, modules
+        self.image, self.warnings = image, warnings
+        self.timestamp = time.time()
+
+    def module(self, position: int) -> Module:
+        for m in self.modules:
+            if m.position == position:
+                return m
+        raise KeyError(f"no module at position {position}")
+
+    def serial_modules(self) -> list[Module]:
+        return [m for m in self.modules if m.code == 652]
+
+    def layout_keys(self) -> list[str]:
+        return [m.key for m in self.modules]
+
+    def to_dict(self):
+        mods = []
+        for m in self.modules:
+            d = m.to_dict()
+            d["color"] = COLORS.get(m.kind, "grey")
+            mods.append(d)
+        return {"address": self.address, "coupler": self.coupler, "modules": mods,
+                "image": self.image, "warnings": self.warnings, "timestamp": self.timestamp}
+
+
+def _try(fn, default=None):
+    try:
+        return fn()
+    except ModbusError:
+        return default
+
+
+def scan(client: ModbusTcpClient, address: str, overrides: Optional[dict] = None) -> NodeScan:
+    warnings: list[str] = []
+    with client.lock:
+        ids: list[int] = []
+        for i, reg in enumerate(REG_MODULE_IDS):
+            count = 65 if i == 0 else (64 if i < 3 else 63)
+            words = client.read_holding_registers(reg, count)
+            ids += words
+            if 0 in words:
+                break
+        coupler_code = ids[0]
+        codes = []
+        for w in ids[1:]:
+            if w == 0:
+                break
+            codes.append(w)
+
+        def one(reg):  # configuration registers are read one word at a time
+            return _try(lambda: client.read_holding_registers(reg, 1)[0])
+
+        cnf = [one(r) for r in (REG_CNF_ANALOG_OUT, REG_CNF_ANALOG_IN,
+                                REG_CNF_DIGITAL_OUT, REG_CNF_DIGITAL_IN)]
+        cnf = None if None in cnf else cnf
+        fw = [one(r) for r in (REG_FW_REVISION, REG_SERIES, REG_ITEM, REG_FW_MAJOR, REG_FW_MINOR)]
+        fw = None if None in fw else fw
+        wd = one(REG_WATCHDOG_TIME)
+    status = read_coupler_status(client)
+
+    coupler = {"code": coupler_code, "part": f"750-{coupler_code}", "series": None,
+               "firmware": None, "watchdog_time": wd, "status": status}
+    if fw:
+        coupler["series"] = fw[1]
+        coupler["firmware"] = f"{fw[3]}.{fw[4]} (rev {fw[0]})"
+    if status and not status["ok"]:
+        warnings.append(f"Coupler I/O LED blink code {status['blink']}: {status['title']}"
+                        + (f" - {status['detail']}" if status["detail"] else ""))
+    if coupler_code != 362:
+        warnings.append(f"Coupler reports 750-{coupler_code}, expected 750-362")
+
+    modules = [decode_module(i + 1, c, overrides) for i, c in enumerate(codes)]
+    image = build_process_image(modules)
+    unknown = [m for m in modules if m.kind == KIND_UNKNOWN]
+    if unknown:
+        warnings.append("Unknown module(s) " + ", ".join(f"#{m.position} {m.key}" for m in unknown)
+                        + ": process-image addresses after them may be wrong. Define them in module_overrides.")
+    if cnf:
+        ao_raw, ai_raw, do_bits, di_bits = cnf
+        image["coupler_reported"] = {"analog_out": ao_raw, "analog_in": ai_raw,
+                                     "digital_out_bits": do_bits, "digital_in_bits": di_bits}
+        # The analog sizes are documented in bits on some firmware and words on others.
+        for name, raw, words in (("analog input", ai_raw, image["analog_in_words"]),
+                                 ("analog output", ao_raw, image["analog_out_words"])):
+            if raw not in (words, words * 16):
+                warnings.append(f"Coupler reports {name} image size {raw} but the module list gives "
+                                f"{words} words. Check module sizes (e.g. 750-652 PI size).")
+        if do_bits != image["digital_out_bits"] or di_bits != image["digital_in_bits"]:
+            warnings.append(f"Coupler digital sizes DI={di_bits}/DO={do_bits} bits differ from "
+                            f"module list DI={image['digital_in_bits']}/DO={image['digital_out_bits']}")
+    return NodeScan(address, coupler, modules, image, warnings)
+
+
+def read_coupler_status(client: ModbusTcpClient) -> Optional[dict]:
+    """I/O LED blink code from registers 0x1020/0x1021, decoded. None if not readable."""
+    from .coupler_errors import REG_LED_ERR_ARG, REG_LED_ERR_CODE, describe
+    with client.lock:
+        code = _try(lambda: client.read_holding_registers(REG_LED_ERR_CODE, 1)[0])
+        arg = _try(lambda: client.read_holding_registers(REG_LED_ERR_ARG, 1)[0])
+    if code is None:
+        return None
+    return describe(code, arg or 0)
+
+
+def read_images(client: ModbusTcpClient, sc: NodeScan) -> tuple[list[int], list[int]]:
+    img = sc.image
+    with client.lock:
+        inp = client.read_input_registers(0, img["total_in_words"]) if img["total_in_words"] else []
+        out = (client.read_holding_registers(OUTPUT_READBACK_OFFSET, img["total_out_words"])
+               if img["total_out_words"] else [])
+    return inp, out
+
+
+def _bit(words: list[int], base_word: int, index: int) -> bool:
+    w = base_word + index // 16
+    return bool(words[w] >> (index % 16) & 1) if w < len(words) else False
+
+
+def decode_io(sc: NodeScan, inp: list[int], out: list[int]) -> list[dict]:
+    img = sc.image
+    result = []
+    for m in sc.modules:
+        entry = {"position": m.position, "key": m.key, "kind": m.kind, "unit": m.unit}
+        if m.in_bits:
+            entry["di"] = [_bit(inp, img["analog_in_words"], m.di_offset + i) for i in range(m.in_bits)]
+        if m.out_bits:
+            entry["do"] = [_bit(out, img["analog_out_words"], m.do_offset + i) for i in range(m.out_bits)]
+        if m.in_words:
+            raw = inp[m.in_word_offset:m.in_word_offset + m.in_words]
+            if m.kind == KIND_AI:
+                entry["ai"] = [{"raw": r, "eng": raw_to_eng(r, m.scaling), "diag": channel_diag(r, m.diag)}
+                               for r in raw]
+                entry["diag_supported"] = bool(m.diag)
+            else:
+                entry["in_words"] = raw
+        if m.out_words:
+            raw = out[m.out_word_offset:m.out_word_offset + m.out_words]
+            if m.kind == KIND_AO:
+                entry["ao"] = [{"raw": r, "eng": raw_to_eng(r, m.scaling)} for r in raw]
+            else:
+                entry["out_words"] = raw
+        result.append(entry)
+    return result
+
+
+# ---- output helpers ------------------------------------------------------
+
+def write_do(client: ModbusTcpClient, m: Module, channel: int, value: bool):
+    if not m.out_bits or not (0 <= channel < m.out_bits):
+        raise ValueError(f"module {m.position} has no digital output channel {channel + 1}")
+    client.write_single_coil(m.do_offset + channel, value)
+
+
+def read_do(client: ModbusTcpClient, sc: NodeScan, m: Module, channel: int) -> bool:
+    w = sc.image["analog_out_words"] + (m.do_offset + channel) // 16
+    v = client.read_holding_registers(OUTPUT_READBACK_OFFSET + w, 1)[0]
+    return bool(v >> ((m.do_offset + channel) % 16) & 1)
+
+
+def read_di(client: ModbusTcpClient, sc: NodeScan, m: Module, channel: int) -> bool:
+    w = sc.image["analog_in_words"] + (m.di_offset + channel) // 16
+    v = client.read_input_registers(w, 1)[0]
+    return bool(v >> ((m.di_offset + channel) % 16) & 1)
+
+
+def write_ao(client: ModbusTcpClient, m: Module, channel: int, raw: int):
+    if m.kind != KIND_AO or not (0 <= channel < m.out_words):
+        raise ValueError(f"module {m.position} has no analog output channel {channel + 1}")
+    client.write_single_register(m.out_word_offset + channel, raw & 0xFFFF)
+
+
+def read_ao(client: ModbusTcpClient, m: Module, channel: int) -> int:
+    return client.read_holding_registers(OUTPUT_READBACK_OFFSET + m.out_word_offset + channel, 1)[0]
+
+
+def read_ai(client: ModbusTcpClient, m: Module, channel: int) -> int:
+    return client.read_input_registers(m.in_word_offset + channel, 1)[0]
+
+
+def all_outputs_off(client: ModbusTcpClient, sc: NodeScan):
+    """Digital outputs off and analog outputs to 0. Serial modules are not touched."""
+    with client.lock:
+        do_bits = sc.image["digital_out_bits"]
+        if do_bits:
+            client.write_multiple_coils(0, [False] * do_bits)
+        for m in sc.modules:
+            if m.kind == KIND_AO:
+                client.write_multiple_registers(m.out_word_offset, [0] * m.out_words)

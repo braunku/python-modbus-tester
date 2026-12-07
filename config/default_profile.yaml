@@ -1,0 +1,108 @@
+# ---------------------------------------------------------------------------
+# Node test profile - describes ONE correctly built cooling node.
+# Every node in the fleet is tested against this profile.
+# Edit it in the web UI (Profile tab) or in /data/profile.yaml.
+#
+# Module positions: 1 = first module right of the 750-362 coupler.
+# Channels are 1-based, as printed on the module.
+# ---------------------------------------------------------------------------
+name: Server cooling node
+
+# Expected K-bus layout. Digital modules show as DI<n>/DO<n>, complex modules as
+# their part number. Use "Learn layout" in the UI to copy it from a known-good node.
+expected_layout:
+  - "DI8"
+  - "DI8"
+  - "DO8"
+  - "750-461"
+  - "750-461"
+  - "750-455"
+  - "750-559"
+  - "750-652"
+
+# Sizes for complex modules that are not in the built-in catalog, or that are
+# configured differently from factory default. in_words/out_words = registers.
+module_overrides:
+  "750-652": {in_words: 24, out_words: 24}   # 48 byte process image (default)
+
+# Order of the test sequence. Remove a step to skip it.
+steps: [layout, inputs, digital_outputs, analog_outputs, fans]
+
+# Nodes tested at the same time, and Modbus TCP timeout.
+parallel_nodes: 10
+modbus_timeout_s: 2.0
+
+# Analog inputs checked against a plausible range (eng = raw * scale + offset).
+analog_signals:
+  - {name: "PT1 supply water", module: 4, channel: 1, scale: 0.1, signed: true, unit: "°C", min: 5, max: 45}
+  - {name: "PT2 return water", module: 4, channel: 2, scale: 0.1, signed: true, unit: "°C", min: 5, max: 55}
+  - {name: "PT3 inlet air",    module: 5, channel: 1, scale: 0.1, signed: true, unit: "°C", min: 10, max: 40}
+  - {name: "PT4 outlet air",   module: 5, channel: 2, scale: 0.1, signed: true, unit: "°C", min: 10, max: 50}
+  # 750-455 4-20 mA: raw 0..32767 = 4..20 mA. Example 0-10 bar transmitter:
+  - {name: "Supply pressure",  module: 6, channel: 1, scale: 0.000305185, unit: "bar", min: 0.5, max: 8}
+  - {name: "Return pressure",  module: 6, channel: 2, scale: 0.000305185, unit: "bar", min: 0.5, max: 8}
+
+# Digital inputs: expected state at rest (true/false), or leave out "expected" to just record.
+digital_signals:
+  - {name: "Leak detector",     module: 1, channel: 1, expected: false}
+  - {name: "Main breaker OK",   module: 1, channel: 2, expected: true}
+  - {name: "Door closed",       module: 1, channel: 3, expected: true}
+
+digital_outputs:
+  enabled: true
+  channels: all          # "all" or "listed"
+  listed: []             # [{module: 3, channel: 1}, ...] when channels: listed
+  on_time_s: 0.5
+  names:
+    "3.1": "Valve open"
+    "3.2": "Pump enable"
+  # Optional DO -> DI feedback wiring that proves the output really switched:
+  feedback: []
+  #  - {do: {module: 3, channel: 2}, di: {module: 2, channel: 1}, invert: false}
+
+analog_outputs:
+  enabled: true
+  test_points_raw: [0, 16383, 32767]   # 0 %, 50 %, 100 %
+  settle_s: 1.0
+  names:
+    "7.1": "Valve position 0-10V"
+  # AO channels assigned to fans are skipped here and tested in the fan step.
+  # Optional AO -> AI feedback:
+  feedback: []
+  #  - {ao: {module: 7, channel: 1}, ai: {module: 6, channel: 4}, tolerance_raw: 800}
+
+# Fans: speed is commanded by an analog output (0-10 V into the fan's set-value
+# input) and read back over Modbus RTU through the 750-652 (read only - nothing
+# is written to the fans). Fan register maps come from config/fan_models.yaml.
+fans:
+  enabled: true
+  serial_module: 1            # 1 = first 750-652 in the node
+  byte_order: low_first       # process-image byte order inside a register
+  model: ebmpapst             # default model for all fans (see fan_models below)
+  devices:
+    - {name: "Fan 1", slave_id: 1, ao: {module: 7, channel: 2}}
+    - {name: "Fan 2", slave_id: 2, ao: {module: 7, channel: 3}}
+    - {name: "Fan 3", slave_id: 3, ao: {module: 7, channel: 4}}
+    # a fan of another make:  {name: "Fan 4", slave_id: 4, ao: {...}, model: my-fan}
+  rtu_timeout_s: 1.0
+  ao_raw_0: 0                 # AO raw value for 0 %   (0 V on a 750-559)
+  ao_raw_100: 32767           # AO raw value for 100 % (10 V on a 750-559)
+  max_rpm: auto               # rpm at 100 %; "auto" reads it from the fan (ebm-papst: D119)
+  speeds_pct: [30, 60, 100]
+  stagger: false              # true: fan n runs at a different speed than fan n+1
+  settle_s: 15
+  tolerance_pct: 10           # allowed deviation, % of max rpm
+
+# Extra fan models (other makes), or overrides of the built-in ones.
+# Same format as config/fan_models.yaml. Example:
+fan_models: {}
+#  my-fan:
+#    manufacturer: Acme
+#    name: "Acme EC fan"
+#    max_regs_per_read: 4
+#    speed_point: speed
+#    fault_points: [alarm]
+#    warning_points: []
+#    points:
+#      speed: {register: 0x0010, type: input, name: "Actual speed", unit: rpm}
+#      alarm: {register: 0x0011, type: input, kind: bits, name: "Alarm", bits: {0: "Locked rotor", 1: "Overtemp"}}

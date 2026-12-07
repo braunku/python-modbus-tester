@@ -1,0 +1,830 @@
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const hex4 = v => "0x" + (v & 0xffff).toString(16).toUpperCase().padStart(4, "0");
+const fmtTime = t => t ? new Date(t * 1000).toLocaleString() : "";
+
+async function api(method, url, body) {
+  const opt = { method, headers: {} };
+  if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  const r = await fetch(url, opt);
+  const ct = r.headers.get("content-type") || "";
+  const data = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(typeof data === "object" ? (data.detail || JSON.stringify(data)) : data);
+  return data;
+}
+
+function toast(msg, error = false) {
+  const d = document.createElement("div");
+  d.textContent = msg;
+  if (error) d.className = "error";
+  $("#toast").appendChild(d);
+  setTimeout(() => d.remove(), error ? 7000 : 3000);
+}
+
+// ---------------- tabs ----------------
+$$("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+function showTab(name) {
+  $$("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+  $$(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + name));
+  if (name === "fleet") loadFleet().then(() => { if (localStorage.getItem("autoCheck") && !autoCheckTimer) setAutoCheck(true); });
+  if (name === "runs") loadRuns();
+  if (name === "profile" && !$("#profile-text").value) loadProfile();
+  if (name === "setup") renderSetup();
+  if (name === "sim") loadSim();
+  localStorage.setItem("tab", name);
+}
+
+// =====================================================================
+// NODE I/O
+// =====================================================================
+const node = { address: "", scan: null, timer: null, busy: false };
+let fanModels = [];
+
+// ---- rack graphic: module images cut from the reference picture (all 908 px tall) ----
+const IMG_H = 908;
+const TPL_W = { coupler: 427, "602": 108, "600": 108, di8: 108, do8: 109, ai8: 109, ai4: 108, ao: 108,
+  serial: 108, di16: 108, do16: 108 };
+// LED centre positions in template pixels
+const LED8 = [[35.5, 129.5], [35.5, 148], [35.5, 167.5], [35.5, 185.5], [73.5, 129.5], [73.5, 148], [73.5, 167.5], [73.5, 185.5]];
+const LED16 = [121, 143.5, 165.5, 188, 212, 234.5, 256, 279.5].flatMap(y => [[37.5, y], [70.5, y]]);
+const LED4 = [[22.5, 139], [67.5, 139], [22.5, 179.5], [67.5, 179.5]];
+const LED_SIZE = { rect: [16, 8], sq: [13, 12], round: [30, 30] };
+
+function templateFor(m) {
+  const t8 = img => ({ img, leds: LED8, shape: "rect" });
+  const t16 = img => ({ img, leds: LED16, shape: "sq", tall: true });
+  switch (m.kind) {
+    case "DI": return m.in_bits > 8 ? t16("di16") : t8("di8");
+    case "DIO": return Math.max(m.in_bits, m.out_bits) > 8 ? t16("do16") : t8("do8");
+    case "DO": return m.out_bits > 8 ? t16("do16") : t8("do8");
+    case "AI": return m.in_words > 4 ? t8("ai8") : { img: "ai4", leds: LED4, shape: "round" };
+    case "AO": return m.out_words > 4 ? t8("ai8") : { img: "ao", leds: LED4, shape: "round" };
+    default: return t8("serial");
+  }
+}
+function ledCount(m) {
+  if (m.kind === "AI") return m.in_words;
+  if (m.kind === "AO") return m.out_words;
+  if (m.in_bits || m.out_bits) return Math.max(m.in_bits, m.out_bits);
+  return 8;
+}
+function partLabel(m) {
+  if (m.in_bits || m.out_bits) return (settings.digital_parts || {})[m.key] || m.key;
+  return m.part;
+}
+function rackHtml(sc, address = node.address) {
+  const slice = (img, inner, cls, attrs) =>
+    `<div class="mod ${cls}" ${attrs}><img src="/static/img/modules/${img}.png" alt="" draggable="false">${inner}</div>`;
+  const cled = (id, x0, y0, x1, y1) => `<i class="mled cled" data-shape="cled" id="${id}" style="left:${(x0 + x1) / 2 / TPL_W.coupler * 100}%;top:${(y0 + y1) / 2 / IMG_H * 100}%;width:${(x1 - x0 + 1) / TPL_W.coupler * 100}%;height:${(y1 - y0 + 1) / IMG_H * 100}%"></i>`;
+  let h = slice("coupler", `<span class="addr">${esc(address)}</span>` +
+    cled("cpl-link", 302, 94, 327, 119) + cled("cpl-io", 301, 287, 327, 314), "static coupler", `title="750-362 Modbus TCP fieldbus coupler"`);
+  h += slice("602", `<div class="plabel">750-602</div>`, "static", `title="750-602 potential feed (passive, always right of the coupler)"`);
+  for (const m of sc.modules) {
+    const t = templateFor(m), w = TPL_W[t.img], [lw, lh] = LED_SIZE[t.shape];
+    const leds = t.leds.slice(0, Math.min(ledCount(m), t.leds.length)).map(([x, y], i) =>
+      `<i class="mled ${t.shape}" data-shape="${t.shape}" id="led-${m.position}-${i}" style="left:${x / w * 100}%;top:${y / IMG_H * 100}%;width:${lw / w * 100}%;height:${lh / IMG_H * 100}%"></i>`).join("");
+    const short = { DI: "DI", DO: "DO", DIO: "DIO", AI: "AI", AO: "AO", SPECIAL: "SER", UNKNOWN: "?" }[m.kind];
+    h += slice(t.img, `<div class="band ${m.color}">${short}</div>${leds}<div class="plabel ${partLabel(m).length > 7 ? "long" : ""}">${esc(partLabel(m))}</div><div class="pos">${m.position}</div>`,
+      t.tall ? "tall" : "", `data-pos="${m.position}" title="#${m.position} ${esc(partLabel(m))} – ${esc(m.description)}"`);
+  }
+  h += slice("600", `<div class="plabel">750-600</div>`, "static", `title="750-600 end module"`);
+  return h;
+}
+// ---- coupler LEDs: LINK 1 flashes on every read, I/O LED shows the blink code ----
+function blinkLink() {
+  setMled("cpl-link", "g");
+  setTimeout(() => setMled("cpl-link", ""), 140);
+}
+const ioLed = { key: null, timer: null };
+function setIoLed(st) {
+  const key = !st ? "unknown" : st.ok ? "ok" : `${st.code}-${st.arg}`;
+  if (key === ioLed.key) return;
+  ioLed.key = key;
+  clearTimeout(ioLed.timer);
+  if (!st) return setMled("cpl-io", "");
+  if (st.ok) return setMled("cpl-io", "g");
+  // WAGO blink code: ~10 Hz announce, pause, <code> flashes at 1 Hz, pause, <argument> flashes, repeat
+  const seq = [];
+  for (let i = 0; i < 10; i++) seq.push(["r", 50], ["", 50]);
+  seq.push(["", 1000]);
+  for (let i = 0; i < st.code; i++) seq.push(["r", 500], ["", 500]);
+  seq.push(["", 1000]);
+  for (let i = 0; i < st.arg; i++) seq.push(["r", 500], ["", 500]);
+  seq.push(["", 2000]);
+  let i = 0;
+  const step = () => {
+    const [state, ms] = seq[i];
+    setMled("cpl-io", state);
+    i = (i + 1) % seq.length;
+    ioLed.timer = setTimeout(step, ms);
+  };
+  step();
+}
+function showCouplerStatus(st) {
+  setIoLed(st);
+  const badge = $("#cpl-badge"), box = $("#cpl-status");
+  if (!badge) return;
+  const html = !st ? '<span class="badge idle">not readable</span>'
+    : st.ok ? '<span class="badge ok">OK · I/O LED green</span>'
+    : `<span class="badge bad">I/O LED blink code ${esc(st.blink)}</span>`;
+  if (badge.innerHTML !== html) badge.innerHTML = html;
+  const boxHtml = st && !st.ok ? `<div class="blinkbox">
+      <div class="code">${esc(st.blink)}</div>
+      <div><b>${esc(st.title)}</b>${st.detail ? `<div>${esc(st.detail)}</div>` : ""}
+        ${st.action ? `<div class="muted">What to do: ${esc(st.action)}</div>` : ""}
+        <div class="muted" style="font-size:12px">I/O LED: fast red flashing, then ${st.code} red flash(es)${st.arg ? `, then ${st.arg} red flash(es)` : ""}, repeated.
+          Read from registers 0x1020 / 0x1021.</div></div></div>` : "";
+  if (box.dataset.h !== boxHtml) { box.innerHTML = boxHtml; box.dataset.h = boxHtml; }
+}
+
+// ---- rack size slider
+const RACK_BASE = 420;
+function setRackScale(pct) {
+  pct = Math.max(50, Math.min(100, +pct || 100));
+  document.documentElement.style.setProperty("--rack-h", Math.round(RACK_BASE * pct / 100) + "px");
+  $("#rack-scale").value = pct;
+  $("#rack-scale-val").textContent = pct + "%";
+  localStorage.setItem("rackScale", pct);
+}
+$("#rack-scale").oninput = e => setRackScale(e.target.value);
+setRackScale(localStorage.getItem("rackScale") || 100);
+
+function setMled(id, st) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const state = st === true ? "g" : st || "";
+  const cls = "mled " + el.dataset.shape + (state ? " " + state : "");
+  if (el.className !== cls) el.className = cls;
+}
+async function loadFanModels() {
+  try { fanModels = await api("GET", "/api/fan-models"); } catch (e) { fanModels = []; toast(e.message, true); }
+}
+$("#node-address").value = localStorage.getItem("nodeAddress") || "";
+$("#node-address").addEventListener("keydown", e => { if (e.key === "Enter") scanNode(); });
+$("#btn-scan").onclick = () => scanNode();
+$("#live").onchange = () => setLive($("#live").checked);
+$("#btn-all-off").onclick = async () => {
+  if (!confirm("Switch all digital outputs off and set all analog outputs to 0?")) return;
+  try { await api("POST", "/api/node/outputs-off", { address: node.address }); toast("All outputs off"); pollIO(); }
+  catch (e) { toast(e.message, true); }
+};
+
+async function scanNode(address) {
+  if (address) $("#node-address").value = address;
+  const addr = $("#node-address").value.trim();
+  if (!addr) return toast("Enter the node IP address", true);
+  setLive(false);
+  $("#node-status").textContent = "Scanning…";
+  $("#btn-scan").disabled = true;
+  try {
+    const sc = await api("POST", "/api/node/scan", { address: addr });
+    await loadFanModels();
+    node.address = addr; node.scan = sc;
+    localStorage.setItem("nodeAddress", addr);
+    renderScan(sc);
+    $("#node-status").textContent = `Scanned ${new Date().toLocaleTimeString()}`;
+    $("#btn-all-off").disabled = false;
+    $("#live").checked = true; setLive(true);
+  } catch (e) {
+    $("#node-status").textContent = "";
+    toast("Scan failed: " + e.message, true);
+  } finally { $("#btn-scan").disabled = false; }
+}
+
+function setLive(on) {
+  clearInterval(node.timer); node.timer = null;
+  $("#live").checked = on;
+  if (on && node.scan) { pollIO(); node.timer = setInterval(pollIO, 500); }
+}
+
+function renderScan(sc) {
+  const c = sc.coupler, img = sc.image;
+  const match = sc.layout_match === null ? '<span class="badge idle">no expected layout</span>'
+    : sc.layout_match ? '<span class="badge ok">matches profile</span>' : '<span class="badge bad">differs from profile</span>';
+  $("#scan-info").innerHTML = `
+    <div class="info-bar">
+      <div><b>Coupler</b>${esc(c.part)} ${/^simulat/i.test(node.address) ? '<span class="badge sim">SIMULATED</span>' : ""}</div>
+      <div><b>Firmware</b>${esc(c.firmware || "–")}</div>
+      <div><b>Modules</b>${sc.modules.length}</div>
+      <div><b>Analog in / out</b>${img.analog_in_words} / ${img.analog_out_words} words</div>
+      <div><b>Digital in / out</b>${img.digital_in_bits} / ${img.digital_out_bits} bits</div>
+      <div><b>Watchdog</b>${c.watchdog_time == null ? "–" : c.watchdog_time ? c.watchdog_time * 100 + " ms" : "off"}</div>
+      <div><b>Layout</b>${match}</div>
+      <div><b>Coupler status</b><span id="cpl-badge"></span></div>
+    </div>
+    <div id="cpl-status"></div>
+    ${sc.warnings.filter(w => !w.startsWith("Coupler I/O LED")).length ? `<ul class="warnings">${sc.warnings.filter(w => !w.startsWith("Coupler I/O LED")).map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}`;
+
+  // rack graphic
+  $("#rack").innerHTML = rackHtml(sc);
+  ioLed.key = null;
+  showCouplerStatus(c.status);
+  $$("#rack .mod[data-pos]").forEach(s => s.onclick = () => {
+    const card = $(`#card-${s.dataset.pos}`);
+    $$("#rack .mod").forEach(x => x.classList.toggle("selected", x === s));
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash");
+  });
+
+  $("#modules").innerHTML = sc.modules.map(cardHtml).join("");
+  bindCards();
+}
+
+function cardHtml(m) {
+  let body = "";
+  if (m.in_bits) {
+    body += `<div class="chan-grid">${Array.from({ length: m.in_bits }, (_, i) =>
+      `<div class="di-chan"><i class="led ${m.color}" id="di-${m.position}-${i}"></i>DI ${i + 1}</div>`).join("")}</div>`;
+  }
+  if (m.out_bits) {
+    body += `<div class="chan-grid" style="margin-top:${m.in_bits ? 8 : 0}px">${Array.from({ length: m.out_bits }, (_, i) =>
+      `<button class="do-btn" id="do-${m.position}-${i}" data-pos="${m.position}" data-ch="${i + 1}">DO ${i + 1}: OFF</button>`).join("")}</div>`;
+  }
+  if (m.kind === "AI") {
+    body += `<table class="io"><tr><th>Ch</th><th>Raw</th><th>Hex</th><th>Value</th>${m.diag ? "<th>Sensor</th>" : ""}</tr>${Array.from({ length: m.in_words }, (_, i) =>
+      `<tr id="air-${m.position}-${i}"><td>${i + 1}</td><td class="num" id="ai-${m.position}-${i}">–</td><td class="num" id="aih-${m.position}-${i}"></td>
+       <td id="aie-${m.position}-${i}"></td>${m.diag ? `<td id="aid-${m.position}-${i}" class="muted">–</td>` : ""}</tr>`).join("")}</table>
+      ${m.diag ? `<div class="muted" style="font-size:11px;margin-top:4px">Broken-wire / short-circuit detection: ${m.diag === "rtd" ? "RTD (850 °C / −200 °C limit)" : "4–20 mA status bits"}</div>` : ""}`;
+  }
+  if (m.kind === "AO") {
+    body += `<table class="io"><tr><th>Ch</th><th>Output (raw)</th><th>Value</th><th>Force</th></tr>${Array.from({ length: m.out_words }, (_, i) =>
+      `<tr><td>${i + 1}</td><td class="num" id="ao-${m.position}-${i}">–</td><td id="aoe-${m.position}-${i}"></td>
+       <td><div class="ao-ctrl" data-pos="${m.position}" data-ch="${i + 1}">
+         <input type="range" min="0" max="32767" step="1" value="0">
+         <input type="number" min="-32768" max="65535" value="0">
+         <button class="small primary ao-set">Set</button><button class="small ao-zero">0</button>
+       </div></td></tr>`).join("")}</table>`;
+  }
+  if (m.code === 652) {
+    body += `
+      <div class="bits" id="ser-bits-${m.position}"></div>
+      <div class="fan-mon" data-pos="${m.position}">
+        <div class="toolbar" style="margin:8px 0 6px">
+          <b style="font-size:13px">Fan monitor</b>
+          <label class="inline">Slave <input class="f-slave" type="number" min="1" max="247" value="1" style="width:60px"></label>
+          <select class="f-model">${fanModels.map(f => `<option value="${esc(f.key)}" ${f.default ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select>
+          <button class="small primary f-read">Read</button>
+          <label class="switch" style="font-size:12px"><input type="checkbox" class="f-auto"> auto</label>
+        </div>
+        <table class="io f-table"></table>
+      </div>
+      <details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px"><b>Raw RTU console</b></summary>
+      <div class="rtu-form" data-pos="${m.position}">
+        <label>Slave<input class="r-slave" type="number" min="1" max="247" value="1"></label>
+        <label>Function<select class="r-fc">
+          <option value="3">03 Read holding</option><option value="4">04 Read input</option>
+          <option value="6">06 Write single</option><option value="16">16 Write multiple</option></select></label>
+        <label>Register<input class="r-reg" type="number" min="0" max="65535" value="0"></label>
+        <label>Count / value(s)<input class="r-val" value="2" title="Count for reads; value or comma separated values for writes"></label>
+      </div>
+      <div class="toolbar" style="margin-bottom:8px">
+        <button class="small primary r-send">Send RTU request</button>
+        <button class="small r-init">Init module</button>
+        <label class="switch" style="font-size:12px"><input type="checkbox" class="r-swap"> Swap PI byte order</label>
+      </div>
+      <div class="rtu-log" id="rtu-log-${m.position}"></div></details>`;
+  } else if (m.kind === "SPECIAL" || m.kind === "UNKNOWN") {
+    body += `<div class="muted">In: <span class="num" id="raw-in-${m.position}">–</span><br>Out: <span class="num" id="raw-out-${m.position}">–</span></div>`;
+  }
+  const words = m.in_words || m.out_words ? `${m.in_words}/${m.out_words} words` : `${m.in_bits || m.out_bits} bits`;
+  return `<div class="card ${m.color}" id="card-${m.position}">
+    <div class="head"><div><b>#${m.position} ${esc(m.part)}</b> <span id="cardbadge-${m.position}"></span><br><span>${esc(m.description)}</span></div>
+    <span>${words}<br>ID ${hex4(m.code)}</span></div>
+    <div class="body">${body}</div></div>`;
+}
+
+function bindCards() {
+  $$(".do-btn").forEach(b => b.onclick = async () => {
+    const on = !b.classList.contains("on");
+    try {
+      await api("POST", "/api/node/do", { address: node.address, module: +b.dataset.pos, channel: +b.dataset.ch, value: on });
+      setDoBtn(b, on); pollIO();
+    } catch (e) { toast(e.message, true); }
+  });
+  $$(".ao-ctrl").forEach(c => {
+    const range = $("input[type=range]", c), num = $("input[type=number]", c);
+    range.oninput = () => num.value = range.value;
+    num.oninput = () => range.value = num.value;
+    const send = async raw => {
+      try {
+        await api("POST", "/api/node/ao", { address: node.address, module: +c.dataset.pos, channel: +c.dataset.ch, raw: +raw });
+        pollIO();
+      } catch (e) { toast(e.message, true); }
+    };
+    $(".ao-set", c).onclick = () => send(num.value);
+    num.onkeydown = e => { if (e.key === "Enter") send(num.value); };
+    $(".ao-zero", c).onclick = () => { num.value = range.value = 0; send(0); };
+  });
+  $$(".fan-mon").forEach(fm => {
+    const pos = +fm.dataset.pos, card = fm.closest(".card");
+    let busy = false, timer = null;
+    const read = async () => {
+      if (busy) return; busy = true;
+      try {
+        const rows = await api("POST", "/api/node/fan-read", { address: node.address, module: pos,
+          slave: +$(".f-slave", fm).value, model: $(".f-model", fm).value,
+          byte_order: $(".r-swap", card).checked ? "high_first" : "low_first" });
+        $(".f-table", fm).innerHTML = `<tr><th>Point</th><th>Register</th><th>Raw</th><th>Value</th></tr>` + rows.map(r =>
+          `<tr class="sev-${r.severity || ""}"><td>${esc(r.name)}</td><td class="num">${r.type === "holding" ? "HR" : "IR"} ${hex4(r.register)}</td>
+           <td class="num">${r.raw == null ? "" : r.raw}</td>
+           <td>${esc(r.text)}${r.error ? ` <span class="muted" title="${esc(r.error)}">⚠ ${esc(r.error.slice(0, 40))}</span>` : ""}</td></tr>`).join("");
+      } catch (e) { $(".f-table", fm).innerHTML = `<tr><td class="FAIL">${esc(e.message)}</td></tr>`; }
+      finally { busy = false; }
+    };
+    $(".f-read", fm).onclick = read;
+    $(".f-auto", fm).onchange = e => {
+      clearInterval(timer);
+      if (e.target.checked) {
+        read();
+        timer = setInterval(() => { if (!document.body.contains(fm)) return clearInterval(timer); read(); }, 2000);
+      }
+    };
+  });
+  $$(".rtu-form").forEach(f => {
+    const pos = +f.dataset.pos, card = f.closest(".card");
+    const order = () => $(".r-swap", card).checked ? "high_first" : "low_first";
+    $(".r-send", card).onclick = async () => {
+      const fc = +$(".r-fc", f).value, vals = $(".r-val", f).value.split(/[,\s]+/).filter(Boolean).map(Number);
+      const req = { address: node.address, module: pos, slave: +$(".r-slave", f).value, function: fc,
+        register: +$(".r-reg", f).value, count: fc <= 4 ? (vals[0] || 1) : vals.length, values: fc <= 4 ? [] : vals, byte_order: order() };
+      const log = $(`#rtu-log-${pos}`);
+      try {
+        const r = await api("POST", "/api/node/rtu", req);
+        let line = `<span class="tx">TX ${esc(r.tx)}</span>\n` + (r.rx ? `RX ${esc(r.rx)}\n` : "");
+        if (r.error) line += `<span class="err">ERROR ${esc(r.error)}</span>\n`;
+        else if (r.result) line += `= [${r.result.join(", ")}]  (${r.result.map(hex4).join(" ")})\n`;
+        else line += "= OK\n";
+        log.innerHTML += line; log.scrollTop = log.scrollHeight;
+      } catch (e) { log.innerHTML += `<span class="err">${esc(e.message)}</span>\n`; }
+    };
+    $(".r-init", card).onclick = async () => {
+      try {
+        await api("POST", "/api/node/serial-init", { address: node.address, module: pos, byte_order: order() });
+        $(`#rtu-log-${pos}`).innerHTML += "Module initialized\n";
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
+function setDoBtn(b, on) {
+  b.classList.toggle("on", on);
+  b.textContent = `DO ${b.dataset.ch}: ${on ? "ON" : "OFF"}`;
+}
+function setLed(id, on) { const el = document.getElementById(id); if (el) el.classList.toggle("on", !!on); }
+function setText(id, t) { const el = document.getElementById(id); if (el && el.textContent !== String(t)) el.textContent = t; }
+
+async function pollIO() {
+  if (node.busy || !node.scan) return;
+  node.busy = true;
+  try {
+    const io = await api("GET", "/api/node/io?address=" + encodeURIComponent(node.address));
+    blinkLink();
+    showCouplerStatus(io.coupler);
+    for (const m of io.modules) {
+      const p = m.position;
+      (m.di || []).forEach((v, i) => { setLed(`di-${p}-${i}`, v); setMled(`led-${p}-${i}`, v); });
+      (m.do || []).forEach((v, i) => {
+        const b = document.getElementById(`do-${p}-${i}`);
+        if (b && b.classList.contains("on") !== v) setDoBtn(b, v);
+        setMled(`led-${p}-${i}`, v);
+      });
+      (m.ai || []).forEach((v, i) => {
+        setText(`ai-${p}-${i}`, v.raw); setText(`aih-${p}-${i}`, hex4(v.raw));
+        setText(`aie-${p}-${i}`, v.eng == null ? "" : `${v.eng} ${m.unit}`);
+        setMled(`led-${p}-${i}`, v.diag ? "r" : v.raw !== 0 ? "g" : "");
+        if (m.diag_supported) {
+          const cell = document.getElementById(`aid-${p}-${i}`), row = document.getElementById(`air-${p}-${i}`);
+          const txt = v.diag ? "⚠ " + v.diag.text : "OK";
+          if (cell && cell.textContent !== txt) { cell.textContent = txt; cell.title = v.diag ? v.diag.detail : ""; cell.className = v.diag ? "" : "muted"; }
+          if (row) row.classList.toggle("sev-fault", !!v.diag);
+        }
+      });
+      if (m.ai) {
+        const n = m.ai.filter(v => v.diag).length;
+        const mod = $(`#rack .mod[data-pos="${p}"]`);
+        if (mod) mod.classList.toggle("fault", n > 0);
+        const b = document.getElementById(`cardbadge-${p}`);
+        const html = n ? `<span class="badge bad">${n} sensor fault${n > 1 ? "s" : ""}</span>` : "";
+        if (b && b.innerHTML !== html) b.innerHTML = html;
+      }
+      (m.ao || []).forEach((v, i) => {
+        setText(`ao-${p}-${i}`, v.raw); setText(`aoe-${p}-${i}`, v.eng == null ? "" : `${v.eng} ${m.unit}`);
+        setMled(`led-${p}-${i}`, v.raw !== 0);
+      });
+      if (m.in_words && document.getElementById(`ser-bits-${p}`)) renderSerial(p, m.in_words, m.out_words);
+      if (m.in_words) setText(`raw-in-${p}`, m.in_words.map(hex4).join(" "));
+      if (m.out_words) setText(`raw-out-${p}`, m.out_words.map(hex4).join(" "));
+    }
+    $("#node-status").textContent = "Live · " + new Date().toLocaleTimeString();
+  } catch (e) {
+    $("#node-status").textContent = "⚠ " + e.message;
+    setMled("cpl-link", ""); setIoLed(null);
+  } finally { node.busy = false; }
+}
+
+function renderSerial(pos, inw, outw) {
+  const swap = $(`#card-${pos} .r-swap`)?.checked;
+  const lo = w => swap ? w >> 8 : w & 0xff, hi = w => swap ? w & 0xff : w >> 8;
+  const s0 = lo(inw[0]), s1 = hi(inw[0]), c0 = lo(outw[0]);
+  const bit = (name, on, err) => `<span class="bit ${on ? "on" : ""} ${err ? "err" : ""}">${name}</span>`;
+  const il = ((s0 >> 3) & 7) | ((s1 & 7) << 3);
+  const html = `S0 ${bit("TA", s0 & 1)}${bit("RR", s0 & 2)}${bit("IA", s0 & 4)}${bit("BUF_F", s0 & 64, 1)}
+    <span class="bit">IL=${il}</span> S1 ${bit("BUF_E", s1 & 8)}${bit("CTS", s1 & 16)}${bit("EPR", s1 & 32, 1)}${bit("EFR", s1 & 64, 1)}${bit("EOV", s1 & 128, 1)}
+    &nbsp;C0 ${bit("TR", c0 & 1)}${bit("RA", c0 & 2)}${bit("IR", c0 & 4)}`;
+  const el = $(`#ser-bits-${pos}`);
+  if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; }
+  setMled(`led-${pos}-0`, s0 & 1 ? "g" : ""); setMled(`led-${pos}-1`, s0 & 2 ? "g" : "");
+  setMled(`led-${pos}-4`, s1 & 0xE0 ? "r" : ""); setMled(`led-${pos}-5`, s0 & 64 ? "y" : "");
+}
+
+// =====================================================================
+// FLEET
+// =====================================================================
+let fleet = [], fleetStatus = {};
+
+async function loadFleet() {
+  fleet = await api("GET", "/api/nodes");
+  renderFleet();
+}
+
+function renderFleet() {
+  const sel = new Set($$("#fleet-table .sel:checked").map(c => +c.value));
+  $("#fleet-table tbody").innerHTML = fleet.map(n => {
+    const s = fleetStatus[n.id];
+    const st = !s ? '<span class="badge idle">–</span>' : s.online ? `<span class="badge ok">online ${s.ms} ms</span>`
+      : `<span class="badge bad" title="${esc(s.error)}">offline</span>`;
+    const lay = !s || !s.online ? "" : s.layout_match === null ? '<span class="badge idle">no profile</span>'
+      : s.layout_match ? '<span class="badge ok">OK</span>' : '<span class="badge bad">mismatch</span>';
+    return `<tr><td><input type="checkbox" class="sel" value="${n.id}" ${sel.has(n.id) ? "checked" : ""}></td>
+      <td>${esc(n.name)}</td><td>${esc(n.address)}</td><td>${esc(n.location)}</td><td>${st}</td>
+      <td>${s && s.online ? s.modules : ""}</td><td>${lay}</td>
+      <td style="white-space:nowrap"><button class="small" data-open="${esc(n.address)}">Open I/O</button>
+        <button class="small" data-edit="${n.id}">Edit</button>
+        <button class="small danger" data-del="${n.id}">✕</button></td></tr>`;
+  }).join("") || `<tr><td colspan="8" class="muted">No nodes yet. Add them above.</td></tr>`;
+  $$("[data-open]").forEach(b => b.onclick = () => { showTab("node"); scanNode(b.dataset.open); });
+  $$("[data-del]").forEach(b => b.onclick = async () => {
+    const n = fleet.find(x => x.id === +b.dataset.del);
+    if (!confirm(`Remove ${n.name} (${n.address})?`)) return;
+    fleet = await api("DELETE", "/api/nodes/" + n.id); renderFleet();
+  });
+  $$("[data-edit]").forEach(b => b.onclick = async () => {
+    const n = fleet.find(x => x.id === +b.dataset.edit);
+    const name = prompt("Name", n.name); if (name === null) return;
+    const address = prompt("Address", n.address); if (address === null) return;
+    const location = prompt("Location", n.location || ""); if (location === null) return;
+    try { fleet = await api("PUT", "/api/nodes/" + n.id, { name, address, location, notes: n.notes || "" }); renderFleet(); }
+    catch (e) { toast(e.message, true); }
+  });
+  $("#fleet-status").textContent = `${fleet.length} node(s)`;
+}
+
+$("#sel-all").onchange = e => $$("#fleet-table .sel").forEach(c => c.checked = e.target.checked);
+$("#btn-add-node").onclick = async () => {
+  try {
+    fleet = await api("POST", "/api/nodes", { name: $("#n-name").value, address: $("#n-address").value, location: $("#n-location").value });
+    $("#n-name").value = $("#n-address").value = ""; renderFleet();
+  } catch (e) { toast(e.message, true); }
+};
+$("#btn-add-range").onclick = async () => {
+  try {
+    const r = await api("POST", "/api/nodes/import", { prefix: $("#r-prefix").value, first_ip: $("#r-first").value,
+      count: +$("#r-count").value, port: $("#r-port").value ? +$("#r-port").value : null });
+    fleet = r.nodes; renderFleet(); toast(`${r.added} node(s) added`);
+  } catch (e) { toast(e.message, true); }
+};
+$("#btn-import").onclick = async () => {
+  try {
+    const r = await api("POST", "/api/nodes/import", { csv: $("#csv-text").value });
+    fleet = r.nodes; renderFleet(); toast(`${r.added} node(s) imported`);
+  } catch (e) { toast(e.message, true); }
+};
+let checking = false, autoCheckTimer = null;
+async function checkAllNodes(auto = false) {
+  if (checking) return;            // previous round still running (offline nodes take longer)
+  checking = true;
+  if (!auto) $("#fleet-status").textContent = "Checking all nodes…";
+  try {
+    const res = await api("POST", "/api/nodes/scan-all");
+    res.forEach(r => fleetStatus[r.id] = r);
+    renderFleet();
+    const on = res.filter(r => r.online).length;
+    $("#fleet-status").textContent = `${on}/${res.length} online · checked ${new Date().toLocaleTimeString()}`;
+  } catch (e) {
+    if (auto) $("#fleet-status").textContent = "⚠ " + e.message; else toast(e.message, true);
+  } finally { checking = false; }
+}
+$("#btn-check-all").onclick = () => checkAllNodes(false);
+function setAutoCheck(on) {
+  clearInterval(autoCheckTimer); autoCheckTimer = null;
+  $("#auto-check").checked = on;
+  localStorage.setItem("autoCheck", on ? "1" : "");
+  if (on) { checkAllNodes(true); autoCheckTimer = setInterval(() => {
+    if ($("#tab-fleet").classList.contains("active")) checkAllNodes(true);   // only while the Fleet page is shown
+  }, 5000); }
+}
+$("#auto-check").onchange = e => setAutoCheck(e.target.checked);
+$("#btn-test-selected").onclick = () => {
+  const ids = $$("#fleet-table .sel:checked").map(c => +c.value);
+  if (!ids.length) return toast("Select the nodes to test", true);
+  const names = fleet.filter(n => ids.includes(n.id)).map(n => n.name);
+  $("#run-dialog-nodes").textContent = `${ids.length} node(s): ${names.join(", ")}`;
+  $("#run-operator").value = localStorage.getItem("operator") || "";
+  const dlg = $("#run-dialog");
+  dlg.returnValue = "";
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== "ok") return;
+    localStorage.setItem("operator", $("#run-operator").value);
+    try {
+      const r = await api("POST", "/api/runs", { node_ids: ids, operator: $("#run-operator").value, notes: $("#run-notes").value });
+      showTab("runs"); watchRun(r.run_id);
+    } catch (e) { toast(e.message, true); }
+  };
+  dlg.showModal();
+};
+
+// =====================================================================
+// RUNS
+// =====================================================================
+let runTimer = null, watchedRun = null;
+
+async function loadRuns() {
+  const runs = await api("GET", "/api/runs");
+  $("#runs-table tbody").innerHTML = runs.map(r => {
+    const s = r.summary || {};
+    return `<tr><td>${r.id}</td><td>${fmtTime(r.started)}</td><td>${esc(r.status)}</td><td>${esc(r.operator)}</td>
+      <td>${r.node_ids.length}</td><td>${s.nodes_ok ?? ""}</td><td>${s.nodes_failed ?? ""}</td>
+      <td class="${s.fail ? "FAIL" : ""}">${s.fail ?? ""}</td><td class="${s.warn ? "WARN" : ""}">${s.warn ?? ""}</td>
+      <td style="white-space:nowrap"><button class="small" data-run="${r.id}">Open</button>
+        <a href="/api/runs/${r.id}/pdf"><button class="small">PDF</button></a></td></tr>`;
+  }).join("") || `<tr><td colspan="10" class="muted">No test runs yet. Start one from the Fleet tab.</td></tr>`;
+  $$("[data-run]").forEach(b => b.onclick = () => watchRun(+b.dataset.run));
+  if (!watchedRun && runs.length) watchRun(runs[0].id);
+}
+
+function watchRun(id) {
+  watchedRun = id;
+  clearInterval(runTimer);
+  const tick = async () => {
+    try {
+      const r = await api("GET", `/api/runs/${id}`);
+      renderRun(r);
+      if (r.status !== "running") { clearInterval(runTimer); runTimer = null; }
+    } catch (e) { clearInterval(runTimer); toast(e.message, true); }
+  };
+  tick();
+  runTimer = setInterval(tick, 1000);
+}
+
+let lastRunStatus = {};
+function renderRun(r) {
+  const running = r.status === "running";
+  if (lastRunStatus[r.id] === "running" && !running) setTimeout(loadRuns, 200);
+  lastRunStatus[r.id] = r.status;
+  const prog = r.progress || [];
+  const s = r.summary || {};
+  const fails = running ? prog.reduce((a, p) => a + p.fail, 0) : s.fail;
+  const warns = running ? prog.reduce((a, p) => a + p.warn, 0) : s.warn;
+  const sensors = running ? prog.reduce((a, p) => a + (p.sensor || 0), 0) : s.sensor_faults;
+  const done = prog.filter(p => ["done", "error", "cancelled"].includes(p.state)).length;
+  const nodesFailed = running ? prog.filter(p => p.fail || p.state === "error").length : s.nodes_failed;
+
+  let progressTable = "";
+  if (prog.length) {
+    progressTable = `<table class="data" style="margin-bottom:14px"><thead><tr><th>Node</th><th>Address</th><th>State</th>
+      <th>Current step</th><th>Pass</th><th>Fail</th><th>Warn</th><th></th></tr></thead><tbody>${prog.map(p => {
+        const tot = p.pass + p.fail + p.warn || 1;
+        const badge = p.state === "done" ? (p.fail ? "bad" : "ok") : p.state === "error" ? "bad" : p.state === "running" ? "warn" : "idle";
+        return `<tr><td>${esc(p.name)}</td><td>${esc(p.address)}</td><td><span class="badge ${badge}">${esc(p.state)}</span></td>
+          <td>${esc(p.step)}</td><td>${p.pass}</td><td class="${p.fail ? "FAIL" : ""}">${p.fail}</td><td class="${p.warn ? "WARN" : ""}">${p.warn}</td>
+          <td><div class="progress"><div class="p" style="width:${p.pass / tot * 100}%"></div><div class="f" style="width:${p.fail / tot * 100}%"></div><div class="w" style="width:${p.warn / tot * 100}%"></div></div></td></tr>`;
+      }).join("")}</tbody></table>`;
+  }
+
+  let punch = "";
+  let cur = null;
+  for (const p of r.problems) {
+    if (p.node_name !== cur) { cur = p.node_name; punch += `<tr class="group"><td colspan="6">${esc(p.node_name)} <span class="muted">${esc(p.address)}</span></td></tr>`; }
+    punch += `<tr><td class="${p.status}">${p.status}</td><td>${esc(p.step)}</td><td>${esc(p.item)}</td>
+      <td>${esc(p.expected)}</td><td>${esc(p.actual)}</td><td>${esc(p.message)}</td></tr>`;
+  }
+  punch = r.problems.length ? `<table class="data"><thead><tr><th>Status</th><th>Step</th><th>Item</th><th>Expected</th><th>Actual</th><th>Problem</th></tr></thead><tbody>${punch}</tbody></table>`
+    : `<p class="muted">${running ? "No problems so far." : "No problems found."}</p>`;
+
+  $("#run-active").innerHTML = `<div class="panel">
+    <div class="run-head"><h3>Run #${r.id} · ${esc(r.status)} <span class="muted" style="font-weight:400">· ${fmtTime(r.started)} · ${esc(r.operator || "")}</span></h3>
+      <div class="toolbar" style="margin:0">
+        ${running ? `<button class="danger" id="btn-cancel-run">Cancel run</button>` : ""}
+        <a href="/api/runs/${r.id}/pdf"><button class="primary">PDF punch list</button></a>
+        <a href="/api/runs/${r.id}/pdf?full=true"><button>PDF full results</button></a>
+        <a href="/api/runs/${r.id}/report" target="_blank"><button>Printable punch list</button></a>
+        <a href="/api/runs/${r.id}/csv?problems=true"><button>Punch list CSV</button></a>
+        <a href="/api/runs/${r.id}/csv?problems=false"><button>All results CSV</button></a>
+        <a href="/api/runs/${r.id}/report?full=true" target="_blank"><button>Full report</button></a>
+      </div></div>
+    <div class="summary">
+      <div><span class="muted">Nodes</span><b>${prog.length ? `${done}/${prog.length}` : (s.nodes ?? "–")}</b></div>
+      <div class="${nodesFailed ? "bad" : "good"}"><span class="muted">Nodes with faults</span><b>${nodesFailed ?? "–"}</b></div>
+      <div class="${fails ? "bad" : "good"}"><span class="muted">Failures</span><b>${fails ?? "–"}</b></div>
+      <div class="${warns ? "warn" : ""}"><span class="muted">Warnings</span><b>${warns ?? "–"}</b></div>
+      <div class="${sensors ? "bad" : "good"}" title="Broken wire / short circuit on assigned analog inputs"><span class="muted">Sensor faults</span><b>${sensors ?? "–"}</b></div>
+    </div>
+    ${progressTable}
+    <h3>Punch list</h3>${punch}</div>`;
+  const cb = $("#btn-cancel-run");
+  if (cb) cb.onclick = async () => { if (confirm("Cancel this run? Nodes will be put in safe state.")) await api("POST", `/api/runs/${r.id}/cancel`); };
+}
+
+// =====================================================================
+// PROFILE
+// =====================================================================
+async function loadProfile() {
+  $("#profile-text").value = await api("GET", "/api/profile");
+  $("#profile-status").textContent = "";
+}
+$("#btn-reload-profile").onclick = loadProfile;
+$("#btn-default-profile").onclick = async () => {
+  if (!confirm("Replace the editor contents with the factory default profile? (Not saved until you click Save.)")) return;
+  $("#profile-text").value = await api("GET", "/api/profile/default");
+};
+$("#btn-save-profile").onclick = async () => {
+  try {
+    await api("PUT", "/api/profile", { yaml: $("#profile-text").value });
+    $("#profile-status").textContent = "Saved " + new Date().toLocaleTimeString();
+    toast("Profile saved");
+  } catch (e) { toast(e.message, true); }
+};
+$("#btn-learn").onclick = async () => {
+  const address = $("#learn-address").value.trim() || node.address;
+  if (!address) return toast("Enter the IP of a known-good node", true);
+  if (!confirm(`Overwrite expected_layout with the modules found on ${address}?`)) return;
+  try {
+    const r = await api("POST", "/api/profile/learn", { address });
+    await loadProfile();
+    toast(`Learned ${r.layout.length} modules from ${address}`);
+  } catch (e) { toast(e.message, true); }
+};
+$("#profile-text").addEventListener("keydown", e => {
+  if (e.key === "Tab") { e.preventDefault(); document.execCommand("insertText", false, "  "); }
+  if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); $("#btn-save-profile").click(); }
+});
+
+// =====================================================================
+// SETUP / THEME / BRANDING
+// =====================================================================
+let settings = { digital_parts: {} };
+const PART_KEYS = ["DI2", "DI4", "DI8", "DI16", "DO2", "DO4", "DO8", "DO16"];
+
+async function loadSettings() {
+  try { settings = await api("GET", "/api/settings"); } catch (e) { return; }
+  $("#site-name").textContent = settings.site_name || "";
+  const img = $("#logo");
+  if (settings.has_logo) { img.src = "/api/logo?t=" + Date.now(); img.classList.add("show"); }
+  else { img.removeAttribute("src"); img.classList.remove("show"); }
+  if (settings.site_name) document.title = settings.site_name + " – WAGO Node Tester";
+}
+
+function currentTheme() { return document.documentElement.getAttribute("data-theme") || "light"; }
+function setTheme(t) {
+  document.documentElement.setAttribute("data-theme", t);
+  localStorage.setItem("theme", t);
+  $$("input[name=theme]").forEach(r => r.checked = r.value === t);
+  $("#theme-toggle").textContent = t === "dark" ? "☀" : "☾";
+}
+$("#theme-toggle").onclick = () => setTheme(currentTheme() === "dark" ? "light" : "dark");
+$$("input[name=theme]").forEach(r => r.onchange = () => setTheme(r.value));
+setTheme(currentTheme());
+
+function renderSetup() {
+  $("#set-site").value = settings.site_name || "";
+  $("#logo-preview").innerHTML = settings.has_logo ? `<img src="/api/logo?t=${Date.now()}" alt="logo">` : "No logo";
+  const parts = settings.digital_parts || {};
+  $("#parts-grid").innerHTML = PART_KEYS.map(k => `<span>${k.startsWith("DI") ? "Digital in" : "Digital out"}, ${k.slice(2)} ch</span>
+    <input data-part="${k}" value="${esc(parts[k] || "")}" placeholder="${k}">`).join("");
+  $$("input[name=theme]").forEach(r => r.checked = r.value === currentTheme());
+}
+$("#logo-file").onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const rd = new FileReader();
+  rd.onload = async () => {
+    try {
+      await api("POST", "/api/settings/logo", { filename: f.name, data: rd.result });
+      await loadSettings(); renderSetup(); toast("Logo updated");
+    } catch (err) { toast(err.message, true); }
+    e.target.value = "";
+  };
+  rd.readAsDataURL(f);
+};
+$("#btn-logo-remove").onclick = async () => {
+  await api("DELETE", "/api/settings/logo"); await loadSettings(); renderSetup(); toast("Logo removed");
+};
+$("#btn-save-setup").onclick = async () => {
+  const digital_parts = {};
+  $$("#parts-grid input").forEach(i => { if (i.value.trim()) digital_parts[i.dataset.part] = i.value.trim(); });
+  try {
+    await api("PUT", "/api/settings", { site_name: $("#set-site").value, digital_parts });
+    await loadSettings(); renderSetup();
+    if (node.scan) $("#rack").innerHTML = rackHtml(node.scan), renderScan(node.scan);
+    toast("Setup saved");
+  } catch (e) { toast(e.message, true); }
+};
+
+// =====================================================================
+// SIMULATOR SETUP
+// =====================================================================
+const sim = { layout: [], saved: [], options: [], expected: [], preview: null, dirty: false };
+
+async function loadSim() {
+  try {
+    const r = await api("GET", "/api/sim");
+    sim.layout = [...r.layout]; sim.saved = [...r.layout]; sim.options = r.options; sim.expected = r.expected_layout;
+    sim.preview = r.preview; sim.dirty = false;
+    $("#sim-add-select").innerHTML = simOptionsHtml("");
+    renderSim(r.is_default ? "Built-in default layout" : "Custom layout");
+  } catch (e) { toast(e.message, true); }
+}
+function simOptionsHtml(selected) {
+  const groups = {};
+  sim.options.forEach(o => (groups[o.group] = groups[o.group] || []).push(o));
+  return Object.entries(groups).map(([g, opts]) => `<optgroup label="${esc(g)}">${opts.map(o =>
+    `<option value="${esc(o.key)}" ${o.key === selected ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</optgroup>`).join("");
+}
+function renderSim(statusText) {
+  const pv = sim.preview;
+  const mods = pv ? pv.modules : [];
+  $("#sim-table tbody").innerHTML = sim.layout.map((k, i) => {
+    const m = mods[i] || {};
+    const pi = m.in_bits || m.out_bits ? `${m.in_bits ? m.in_bits + " DI bits" : ""}${m.in_bits && m.out_bits ? ", " : ""}${m.out_bits ? m.out_bits + " DO bits" : ""}`
+      : `${m.in_words || 0} in / ${m.out_words || 0} out words`;
+    return `<tr><td>${i + 1}</td>
+      <td><select data-i="${i}" class="sim-sel">${simOptionsHtml(k)}</select></td>
+      <td><span class="sw ${m.color || "grey"}"></span>${esc(m.kind || "")}</td>
+      <td class="muted">${pi}</td>
+      <td style="white-space:nowrap"><button class="small" data-up="${i}" ${i === 0 ? "disabled" : ""}>↑</button>
+        <button class="small" data-down="${i}" ${i === sim.layout.length - 1 ? "disabled" : ""}>↓</button>
+        <button class="small" data-dup="${i}" title="Duplicate">⧉</button>
+        <button class="small danger" data-rm="${i}">✕</button></td></tr>`;
+  }).join("") || `<tr><td colspan="5" class="muted">No modules. Add some below.</td></tr>`;
+  $("#sim-count").textContent = `${sim.layout.length} module(s)`;
+  if (pv) {
+    $("#sim-rack").innerHTML = rackHtml(pv, "simulate").replace(/ id="[^"]*"/g, "");
+    const img = pv.image;
+    const match = sim.expected.length ? (JSON.stringify(sim.expected) === JSON.stringify(sim.layout)
+      ? '<span class="badge ok">matches the profile\'s expected layout</span>' : '<span class="badge warn">differs from the profile\'s expected layout</span>') : "";
+    $("#sim-status").innerHTML = `${esc(statusText || "")}${sim.dirty ? ' · <b style="color:var(--warn)">unsaved changes</b>' : ""} ·
+      process image ${img.analog_in_words}/${img.analog_out_words} words, ${img.digital_in_bits}/${img.digital_out_bits} digital bits ${match}`;
+  }
+  $$(".sim-sel").forEach(sel => sel.onchange = () => { sim.layout[+sel.dataset.i] = sel.value; simChanged(); });
+  $$("[data-up]").forEach(b => b.onclick = () => { const i = +b.dataset.up; [sim.layout[i - 1], sim.layout[i]] = [sim.layout[i], sim.layout[i - 1]]; simChanged(); });
+  $$("[data-down]").forEach(b => b.onclick = () => { const i = +b.dataset.down; [sim.layout[i + 1], sim.layout[i]] = [sim.layout[i], sim.layout[i + 1]]; simChanged(); });
+  $$("[data-dup]").forEach(b => b.onclick = () => { const i = +b.dataset.dup; sim.layout.splice(i + 1, 0, sim.layout[i]); simChanged(); });
+  $$("[data-rm]").forEach(b => b.onclick = () => { sim.layout.splice(+b.dataset.rm, 1); simChanged(); });
+}
+async function simChanged(statusText) {
+  sim.dirty = JSON.stringify(sim.layout) !== JSON.stringify(sim.saved);
+  if (!sim.layout.length) { sim.preview = { modules: [], image: { analog_in_words: 0, analog_out_words: 0, digital_in_bits: 0, digital_out_bits: 0 } }; return renderSim(statusText); }
+  try { sim.preview = await api("POST", "/api/sim/preview", { layout: sim.layout }); }
+  catch (e) { toast(e.message, true); }
+  renderSim(statusText);
+}
+$("#sim-add").onclick = () => { sim.layout.push($("#sim-add-select").value); simChanged(); };
+$("#sim-from-profile").onclick = () => {
+  if (!sim.expected.length) return toast("The profile has no expected_layout yet", true);
+  sim.layout = [...sim.expected]; simChanged("Copied from the profile");
+};
+$("#sim-from-node").onclick = async () => {
+  const addr = prompt("IP address of the node to copy the module list from", localStorage.getItem("nodeAddress") || "");
+  if (!addr) return;
+  try {
+    const r = await api("POST", "/api/node/scan", { address: addr });
+    sim.layout = r.modules.map(m => m.key); simChanged(`Copied from ${addr}`);
+  } catch (e) { toast(e.message, true); }
+};
+$("#sim-default").onclick = async () => {
+  if (!confirm("Go back to the built-in simulated layout? Running simulated nodes restart.")) return;
+  try { await api("DELETE", "/api/sim"); await loadSim(); toast("Simulator reset to the built-in layout"); }
+  catch (e) { toast(e.message, true); }
+};
+$("#sim-save").onclick = async () => {
+  try {
+    await api("PUT", "/api/sim", { layout: sim.layout });
+    await loadSim();
+    toast("Saved. Simulated nodes restart with the new modules (rescan them on the Node I/O page).");
+    if (node.scan && /^simulat/i.test(node.address)) scanNode(node.address);
+  } catch (e) { toast(e.message, true); }
+};
+
+// ---- simulated fleet helper
+$("#btn-add-sim").onclick = async () => {
+  const csv = [1, 2, 3, 4, 5].map(i => `SIM ${String(i).padStart(2, "0")}, simulate${i}, Simulation`).join("\n");
+  try { const r = await api("POST", "/api/nodes/import", { csv }); fleet = r.nodes; renderFleet(); toast("5 simulated nodes added"); }
+  catch (e) { toast(e.message, true); }
+};
+
+const qs = new URLSearchParams(location.search);
+loadSettings().then(() => { if (localStorage.getItem("tab") === "setup") renderSetup(); });
+if (qs.get("node")) { showTab("node"); scanNode(qs.get("node")); }
+else showTab(qs.get("tab") || localStorage.getItem("tab") || "node");
