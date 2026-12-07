@@ -40,6 +40,10 @@ On the **Fleet** page, **Recheck every 5 s** keeps the online/layout status curr
 Other features: **dark mode** (☾/☀ button, top right), a **Setup** page (site name, logo shown top right and on
 reports, part numbers shown for digital modules), and **PDF** downloads of the punch list and full results.
 
+![Node I/O page: simulated 750-362 node with live I/O](docs/node-io.png)
+
+*Node I/O page in dark mode showing a simulated node: node graphic with live LEDs, coupler status and module cards.*
+
 ## Quick start
 
 ```bash
