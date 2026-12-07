@@ -228,3 +228,7 @@ tools/make_module_images.py   cuts the node picture into module graphics
 assets/wago_reference.png     the reference picture
 tests/
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE). WAGO, ebm-papst and Modbus are trademarks of their respective owners; this project is not affiliated with them.
