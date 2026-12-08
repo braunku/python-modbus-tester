@@ -145,7 +145,7 @@ function showCouplerStatus(st) {
 // ---- rack size slider
 const RACK_BASE = 420;
 function setRackScale(pct) {
-  pct = Math.max(50, Math.min(100, +pct || 100));
+  pct = Math.max(50, Math.min(125, +pct || 100));
   document.documentElement.style.setProperty("--rack-h", Math.round(RACK_BASE * pct / 100) + "px");
   $("#rack-scale").value = pct;
   $("#rack-scale-val").textContent = pct + "%";

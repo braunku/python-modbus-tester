@@ -20,7 +20,7 @@ On the coupler, **LINK 1** flashes green on every read, and the **I/O** LED is g
 error. When there is an error it flashes red in WAGO's blink code (fast flashing, then *code* flashes, then
 *argument* flashes). The page also shows the decoded code, e.g. **4 – 6: K-bus interrupted after I/O module 6**,
 with what to do, so nobody has to count flashes. The code is read from registers **0x1020/0x1021** (LedErrCode /
-LedErrArg). A test run fails a node that reports a blink code. A **Size** slider under the node scales the graphic.
+LedErrArg). A test run fails a node that reports a blink code. A **Size** slider under the node scales the graphic from 50% to 125%.
 
 **Broken-wire detection (PT sensor fail):** analog input modules that report sensor errors in their data word are
 checked on every live read. A faulty channel lights its LED red, the module pulses red on the graphic, and the channel
