@@ -37,6 +37,13 @@ their behavior. Spare channels with no sensor read as broken wire. That's expect
 
 On the **Fleet** page, **Recheck every 5 s** keeps the online/layout status current while the page is open.
 
+**Languages:** English, 中文 (Simplified Chinese), Deutsch and Español, picked from the menu at the top right. Each
+browser remembers its choice; the first visit follows the browser language, and `?lang=de` in the URL sets it directly.
+The web interface is translated. Texts produced by the test engine (punch-list messages, module descriptions, blink-code
+explanations) and the PDF/CSV reports stay in English. Translations are in
+[app/static/i18n.js](app/static/i18n.js); `python tools/i18n_keys.py` (also run by the tests) lists any UI text that
+is missing a translation.
+
 Other features: **dark mode** (☾/☀ button, top right), a **Setup** page (site name, logo shown top right and on
 reports, part numbers shown for digital modules), and **PDF** downloads of the punch list and full results.
 

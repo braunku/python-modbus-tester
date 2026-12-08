@@ -37,6 +37,8 @@ nav button.active { color: #fff; border-bottom-color: #4c8dff; }
 .site-name { color: var(--header-ink); font-size: 13px; white-space: nowrap; }
 #logo { max-height: 40px; max-width: 200px; display: none; background: #fff; border-radius: 4px; padding: 2px 6px; }
 #logo.show { display: block; }
+#lang-select { background: transparent; color: #fff; border: 1px solid #3a414b; height: 32px; padding: 0 6px; font-size: 13px; }
+#lang-select option { color: #1d2330; background: #fff; }
 #theme-toggle { background: transparent; border: 1px solid #3a414b; color: #fff; width: 36px; height: 32px; padding: 0; font-size: 16px; }
 #theme-toggle:hover { background: #262c35; }
 main { padding: 18px 20px 60px; }

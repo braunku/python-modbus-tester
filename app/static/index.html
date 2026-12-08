@@ -14,22 +14,29 @@
     document.documentElement.setAttribute("data-theme", t);
   })();
 </script>
+<script src="/static/i18n.js"></script>
 </head>
 <body>
 <header>
-  <div class="brand">WAGO 750-362 <span>Node Tester</span></div>
+  <div class="brand">WAGO 750-362 <span data-i18n>Node Tester</span></div>
   <nav id="tabs">
-    <button data-tab="node" class="active">Node I/O</button>
-    <button data-tab="fleet">Fleet</button>
-    <button data-tab="runs">Test runs</button>
-    <button data-tab="profile">Profile</button>
-    <button data-tab="sim">Simulator</button>
-    <button data-tab="setup">Setup</button>
+    <button data-tab="node" class="active" data-i18n>Node I/O</button>
+    <button data-tab="fleet" data-i18n>Fleet</button>
+    <button data-tab="runs" data-i18n>Test runs</button>
+    <button data-tab="profile" data-i18n>Profile</button>
+    <button data-tab="sim" data-i18n>Simulator</button>
+    <button data-tab="setup" data-i18n>Setup</button>
   </nav>
   <div class="head-right">
     <span class="site-name" id="site-name"></span>
     <img id="logo" alt="logo">
-    <button id="theme-toggle" title="Toggle dark mode">◐</button>
+    <select id="lang-select" title="Language" data-i18n-title aria-label="Language">
+      <option value="en">English</option>
+      <option value="zh">中文</option>
+      <option value="de">Deutsch</option>
+      <option value="es">Español</option>
+    </select>
+    <button id="theme-toggle" title="Toggle dark mode" data-i18n-title>◐</button>
   </div>
 </header>
 
@@ -37,32 +44,32 @@
   <!-- ============ NODE I/O ============ -->
   <section id="tab-node" class="tab active">
     <div class="toolbar">
-      <input id="node-address" placeholder="IP address, host:port, or simulate" size="34" list="addr-hints">
-      <button id="btn-scan" class="primary">Scan K-bus</button>
-      <label class="switch"><input type="checkbox" id="live"> Live I/O</label>
-      <button id="btn-all-off" class="danger" disabled>All outputs off</button>
+      <input id="node-address" placeholder="IP address, host:port, or simulate" data-i18n-ph size="34" list="addr-hints">
+      <button id="btn-scan" class="primary" data-i18n>Scan K-bus</button>
+      <label class="switch"><input type="checkbox" id="live"> <span data-i18n>Live I/O</span></label>
+      <button id="btn-all-off" class="danger" disabled data-i18n>All outputs off</button>
       <span id="node-status" class="muted"></span>
     </div>
     <datalist id="addr-hints">
-      <option value="simulate">Simulated healthy node</option>
-      <option value="simulate2">Simulated node: slow fan</option>
-      <option value="simulate3">Simulated node: fan not responding</option>
-      <option value="simulate4">Simulated node: open PT100 + leak</option>
-      <option value="simulate5">Simulated node: swapped modules</option>
-      <option value="simulate6">Simulated node: K-bus fault (I/O LED blink code 4-6)</option>
+      <option value="simulate" data-i18n>Simulated healthy node</option>
+      <option value="simulate2" data-i18n>Simulated node: slow fan</option>
+      <option value="simulate3" data-i18n>Simulated node: fan not responding</option>
+      <option value="simulate4" data-i18n>Simulated node: open PT100 + leak</option>
+      <option value="simulate5" data-i18n>Simulated node: swapped modules</option>
+      <option value="simulate6" data-i18n>Simulated node: K-bus fault (I/O LED blink code 4-6)</option>
     </datalist>
 
     <div id="legend" class="legend">
-      <span><i class="sw yellow"></i>Digital input</span>
-      <span><i class="sw red"></i>Digital output</span>
-      <span><i class="sw green"></i>Analog input</span>
-      <span><i class="sw blue"></i>Analog output</span>
-      <span><i class="sw grey"></i>Specialty</span>
+      <span><i class="sw yellow"></i><span data-i18n>Digital input</span></span>
+      <span><i class="sw red"></i><span data-i18n>Digital output</span></span>
+      <span><i class="sw green"></i><span data-i18n>Analog input</span></span>
+      <span><i class="sw blue"></i><span data-i18n>Analog output</span></span>
+      <span><i class="sw grey"></i><span data-i18n>Specialty</span></span>
     </div>
 
     <div id="scan-info"></div>
     <div id="rack-wrap"><div id="rack"></div></div>
-    <div class="rack-size"><label class="switch">Size <input type="range" id="rack-scale" min="50" max="100" step="5" value="100">
+    <div class="rack-size"><label class="switch"><span data-i18n>Size</span> <input type="range" id="rack-scale" min="50" max="100" step="5" value="100">
       <span id="rack-scale-val" class="muted">100%</span></label></div>
     <div id="modules" class="cards"></div>
   </section>
@@ -71,40 +78,40 @@
   <section id="tab-fleet" class="tab">
     <div class="grid2">
       <div class="panel">
-        <h3>Add node</h3>
+        <h3 data-i18n>Add node</h3>
         <div class="form-row">
-          <input id="n-name" placeholder="Name (e.g. Node 01)">
+          <input id="n-name" placeholder="Name (e.g. Node 01)" data-i18n-ph>
           <input id="n-address" placeholder="IP[:port]">
-          <input id="n-location" placeholder="Location / rack">
-          <button id="btn-add-node" class="primary">Add</button>
+          <input id="n-location" placeholder="Location / rack" data-i18n-ph>
+          <button id="btn-add-node" class="primary" data-i18n>Add</button>
         </div>
-        <h3>Add a range</h3>
+        <h3 data-i18n>Add a range</h3>
         <div class="form-row">
-          <input id="r-prefix" placeholder="Name prefix" value="Node ">
-          <input id="r-first" placeholder="First IP">
-          <input id="r-count" type="number" placeholder="Count" min="1" max="255" style="width:80px">
-          <input id="r-port" type="number" placeholder="Port (502)" style="width:110px">
-          <button id="btn-add-range">Add range</button>
+          <input id="r-prefix" placeholder="Name prefix" data-i18n-ph value="Node ">
+          <input id="r-first" placeholder="First IP" data-i18n-ph>
+          <input id="r-count" type="number" placeholder="Count" data-i18n-ph min="1" max="255" style="width:100px">
+          <input id="r-port" type="number" placeholder="Port (502)" data-i18n-ph style="width:110px">
+          <button id="btn-add-range" data-i18n>Add range</button>
         </div>
       </div>
       <div class="panel">
-        <h3>Import CSV <small class="muted">name, address, location, notes</small></h3>
+        <h3><span data-i18n>Import CSV</span> <small class="muted" data-i18n>name, address, location, notes</small></h3>
         <textarea id="csv-text" rows="4" placeholder="Node 01, 10.0.0.11, Row A&#10;Node 02, 10.0.0.12, Row A"></textarea>
-        <button id="btn-import">Import</button>
+        <button id="btn-import" data-i18n>Import</button>
       </div>
     </div>
 
     <div class="toolbar">
-      <button id="btn-check-all">Check all nodes</button>
-      <label class="switch" title="Re-check every node every 5 seconds while this page is open"><input type="checkbox" id="auto-check"> Recheck every 5 s</label>
-      <button id="btn-add-sim" title="Adds simulate1..simulate5 (healthy + 4 fault scenarios)">Add 5 simulated nodes</button>
-      <button id="btn-test-selected" class="primary">Test selected nodes…</button>
+      <button id="btn-check-all" data-i18n>Check all nodes</button>
+      <label class="switch" title="Re-check every node every 5 seconds while this page is open" data-i18n-title><input type="checkbox" id="auto-check"> <span data-i18n>Recheck every 5 s</span></label>
+      <button id="btn-add-sim" title="Adds simulate1..simulate5 (healthy + 4 fault scenarios)" data-i18n-title data-i18n>Add 5 simulated nodes</button>
+      <button id="btn-test-selected" class="primary" data-i18n>Test selected nodes…</button>
       <span id="fleet-status" class="muted"></span>
     </div>
     <table class="data" id="fleet-table">
       <thead><tr>
-        <th><input type="checkbox" id="sel-all"></th><th>Name</th><th>Address</th><th>Location</th>
-        <th>Status</th><th>Modules</th><th>Layout</th><th></th>
+        <th><input type="checkbox" id="sel-all"></th><th data-i18n>Name</th><th data-i18n>Address</th><th data-i18n>Location</th>
+        <th data-i18n>Status</th><th data-i18n>Modules</th><th data-i18n>Layout</th><th></th>
       </tr></thead>
       <tbody></tbody>
     </table>
@@ -115,10 +122,10 @@
     <div id="run-active"></div>
     <div id="run-cases"></div>
     <div class="panel">
-      <h3>Run history</h3>
+      <h3 data-i18n>Run history</h3>
       <table class="data" id="runs-table">
-        <thead><tr><th>#</th><th>Started</th><th>Status</th><th>Operator</th><th>Nodes</th>
-          <th>Passed</th><th>Failed</th><th>Failures</th><th>Warnings</th><th></th></tr></thead>
+        <thead><tr><th>#</th><th data-i18n>Started</th><th data-i18n>Status</th><th data-i18n>Operator</th><th data-i18n>Nodes</th>
+          <th data-i18n>Passed</th><th data-i18n>Failed</th><th data-i18n>Failures</th><th data-i18n>Warnings</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
@@ -127,29 +134,30 @@
   <!-- ============ PROFILE ============ -->
   <section id="tab-profile" class="tab">
     <div class="toolbar">
-      <button id="btn-save-profile" class="primary">Save profile</button>
-      <button id="btn-reload-profile">Reload</button>
-      <button id="btn-default-profile">Load factory default</button>
+      <button id="btn-save-profile" class="primary" data-i18n>Save profile</button>
+      <button id="btn-reload-profile" data-i18n>Reload</button>
+      <button id="btn-default-profile" data-i18n>Load factory default</button>
       <span class="sep"></span>
-      <input id="learn-address" placeholder="Known-good node IP" size="22">
-      <button id="btn-learn">Learn layout from node</button>
+      <input id="learn-address" placeholder="Known-good node IP" data-i18n-ph size="22">
+      <button id="btn-learn" data-i18n>Learn layout from node</button>
       <span id="profile-status" class="muted"></span>
     </div>
     <textarea id="profile-text" spellcheck="false"></textarea>
   </section>
+
   <!-- ============ SIMULATOR ============ -->
   <section id="tab-sim" class="tab">
     <div class="panel">
       <div class="run-head">
-        <h3 style="margin:0">Simulated node modules</h3>
+        <h3 style="margin:0" data-i18n>Simulated node modules</h3>
         <div class="toolbar" style="margin:0">
-          <button id="sim-from-profile">Copy profile's expected layout</button>
-          <button id="sim-from-node">Copy from a node…</button>
-          <button id="sim-default">Factory default</button>
-          <button id="sim-save" class="primary">Save &amp; restart simulated nodes</button>
+          <button id="sim-from-profile" data-i18n>Copy profile's expected layout</button>
+          <button id="sim-from-node" data-i18n>Copy from a node…</button>
+          <button id="sim-default" data-i18n>Factory default</button>
+          <button id="sim-save" class="primary" data-i18n>Save &amp; restart simulated nodes</button>
         </div>
       </div>
-      <p class="muted" style="margin:8px 0 0">Used by the addresses <b>simulate</b> … <b>simulate6</b> (Node I/O page and fleet).
+      <p class="muted" style="margin:8px 0 0" data-i18n-html="sim.help">Used by the addresses <b>simulate</b> … <b>simulate6</b> (Node I/O page and fleet).
         Fault scenarios still apply where they fit the layout: <b>simulate2</b> slow fan 3, <b>simulate3</b> fan 2 silent,
         <b>simulate4</b> open RTD at module 5 ch 1 + broken 4–20 mA wire at module 6 ch 2 + leak (DI module 1 ch 1),
         <b>simulate5</b> modules 4 and 6 swapped, <b>simulate6</b> K-bus blink code 4–6. Simulated fans follow the AO
@@ -157,18 +165,18 @@
       <div id="sim-status" class="muted" style="margin-top:6px"></div>
     </div>
     <div class="panel">
-      <h3>Preview</h3>
+      <h3 data-i18n>Preview</h3>
       <div id="sim-rack-wrap"><div id="sim-rack" class="rack-row"></div></div>
     </div>
     <div class="panel">
-      <h3>Modules <small class="muted" id="sim-count"></small></h3>
+      <h3><span data-i18n>Modules</span> <small class="muted" id="sim-count"></small></h3>
       <table class="data" id="sim-table">
-        <thead><tr><th style="width:50px">#</th><th>Module</th><th>Type</th><th>Process image</th><th style="width:150px"></th></tr></thead>
+        <thead><tr><th style="width:50px">#</th><th data-i18n>Module</th><th data-i18n>Type</th><th data-i18n>Process image</th><th style="width:150px"></th></tr></thead>
         <tbody></tbody>
       </table>
       <div class="toolbar" style="margin:12px 0 0">
         <select id="sim-add-select"></select>
-        <button id="sim-add">Add module</button>
+        <button id="sim-add" data-i18n>Add module</button>
       </div>
     </div>
   </section>
@@ -176,51 +184,51 @@
   <!-- ============ SETUP ============ -->
   <section id="tab-setup" class="tab">
     <div class="panel">
-      <h3>Site &amp; branding</h3>
+      <h3 data-i18n>Site &amp; branding</h3>
       <div class="setup-grid">
-        <label for="set-site">Site / project name</label>
-        <input id="set-site" placeholder="e.g. Data Center 3 – Cooling" maxlength="80">
-        <label>Logo (top right, reports)</label>
+        <label for="set-site" data-i18n>Site / project name</label>
+        <input id="set-site" placeholder="e.g. Data Center 3 – Cooling" data-i18n-ph maxlength="80">
+        <label data-i18n>Logo (top right, reports)</label>
         <div>
-          <div class="logo-preview" id="logo-preview">No logo</div>
+          <div class="logo-preview" id="logo-preview"></div>
           <div class="toolbar" style="margin:8px 0 0">
             <input type="file" id="logo-file" accept=".png,.jpg,.jpeg,.svg,.webp">
-            <button id="btn-logo-remove" class="danger small">Remove logo</button>
+            <button id="btn-logo-remove" class="danger small" data-i18n>Remove logo</button>
           </div>
-          <div class="muted" style="font-size:12px">PNG or JPG appear in the PDF reports too; SVG/WebP only in the web pages. Max 2 MB.</div>
+          <div class="muted" style="font-size:12px" data-i18n>PNG or JPG appear in the PDF reports too; SVG/WebP only in the web pages. Max 2 MB.</div>
         </div>
-        <label>Theme</label>
+        <label data-i18n>Theme</label>
         <div class="toolbar" style="margin:0">
-          <label class="switch"><input type="radio" name="theme" value="light"> Light</label>
-          <label class="switch"><input type="radio" name="theme" value="dark"> Dark</label>
-          <span class="muted" style="font-size:12px">(saved in this browser)</span>
+          <label class="switch"><input type="radio" name="theme" value="light"> <span data-i18n>Light</span></label>
+          <label class="switch"><input type="radio" name="theme" value="dark"> <span data-i18n>Dark</span></label>
+          <span class="muted" style="font-size:12px" data-i18n>(saved in this browser)</span>
+        </div>
+        <label data-i18n>Language</label>
+        <div class="toolbar" style="margin:0">
+          <span class="muted" style="font-size:12px" data-i18n>Use the language menu at the top right (saved in this browser).</span>
         </div>
       </div>
     </div>
     <div class="panel">
-      <h3>Part numbers shown for digital modules</h3>
-      <p class="muted" style="margin-top:0">Digital modules only report their channel count and direction, not their article number.
-        Choose which part number the node graphic shows for each kind.</p>
+      <h3 data-i18n>Part numbers shown for digital modules</h3>
+      <p class="muted" style="margin-top:0" data-i18n>Digital modules only report their channel count and direction, not their article number. Choose which part number the node graphic shows for each kind.</p>
       <div class="parts-grid" id="parts-grid"></div>
     </div>
-    <button id="btn-save-setup" class="primary">Save setup</button>
+    <button id="btn-save-setup" class="primary" data-i18n>Save setup</button>
   </section>
-
 </main>
-
 
 <!-- start-run dialog -->
 <dialog id="run-dialog">
   <form method="dialog">
-    <h3>Start test sequence</h3>
+    <h3 data-i18n>Start test sequence</h3>
     <p id="run-dialog-nodes"></p>
-    <p class="warnbox">⚠ Every digital output will be switched, analog outputs driven and fans started on
-      the selected nodes. Make sure the equipment is safe to operate.</p>
-    <label>Operator <input id="run-operator"></label>
-    <label>Notes <input id="run-notes"></label>
+    <p class="warnbox" data-i18n>⚠ Every digital output will be switched, analog outputs driven and fans started on the selected nodes. Make sure the equipment is safe to operate.</p>
+    <label><span data-i18n>Operator</span> <input id="run-operator"></label>
+    <label><span data-i18n>Notes</span> <input id="run-notes"></label>
     <div class="dlg-buttons">
-      <button value="cancel">Cancel</button>
-      <button id="btn-run-confirm" value="ok" class="primary">Start test</button>
+      <button value="cancel" data-i18n>Cancel</button>
+      <button id="btn-run-confirm" value="ok" class="primary" data-i18n>Start test</button>
     </div>
   </form>
 </dialog>

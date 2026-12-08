@@ -353,3 +353,18 @@ def test_value_parsing():
     assert parse_value("1500rpm") == (1500.0, "rpm") and parse_value(12) == (12.0, "")
     with pytest.raises(CaseError):
         parse_value("fast")
+
+
+def test_ui_translations_complete():
+    import sys as _sys
+    from pathlib import Path
+    _sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+    import i18n_keys
+    keys, d = i18n_keys.keys(), i18n_keys.dictionary()
+    assert len(keys) > 200
+    for lang in ("zh", "de", "es"):
+        missing = [k for k in keys if k not in d[lang]]
+        assert not missing, (lang, missing)
+        for k in keys:   # placeholders must survive translation
+            import re
+            assert sorted(re.findall(r"{\w+}", k)) == sorted(re.findall(r"{\w+}", d[lang][k])), (lang, k)

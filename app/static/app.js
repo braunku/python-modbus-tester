@@ -3,7 +3,8 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const hex4 = v => "0x" + (v & 0xffff).toString(16).toUpperCase().padStart(4, "0");
-const fmtTime = t => t ? new Date(t * 1000).toLocaleString() : "";
+const fmtTime = ts => ts ? new Date(ts * 1000).toLocaleString(I18N.locale) : "";
+const nowTime = () => new Date().toLocaleTimeString(I18N.locale);
 
 async function api(method, url, body) {
   const opt = { method, headers: {} };
@@ -80,17 +81,17 @@ function rackHtml(sc, address = node.address) {
     `<div class="mod ${cls}" ${attrs}><img src="/static/img/modules/${img}.png" alt="" draggable="false">${inner}</div>`;
   const cled = (id, x0, y0, x1, y1) => `<i class="mled cled" data-shape="cled" id="${id}" style="left:${(x0 + x1) / 2 / TPL_W.coupler * 100}%;top:${(y0 + y1) / 2 / IMG_H * 100}%;width:${(x1 - x0 + 1) / TPL_W.coupler * 100}%;height:${(y1 - y0 + 1) / IMG_H * 100}%"></i>`;
   let h = slice("coupler", `<span class="addr">${esc(address)}</span>` +
-    cled("cpl-link", 302, 94, 327, 119) + cled("cpl-io", 301, 287, 327, 314), "static coupler", `title="750-362 Modbus TCP fieldbus coupler"`);
-  h += slice("602", `<div class="plabel">750-602</div>`, "static", `title="750-602 potential feed (passive, always right of the coupler)"`);
+    cled("cpl-link", 302, 94, 327, 119) + cled("cpl-io", 301, 287, 327, 314), "static coupler", `title="${esc(t("750-362 Modbus TCP fieldbus coupler"))}"`);
+  h += slice("602", `<div class="plabel">750-602</div>`, "static", `title="${esc(t("750-602 potential feed (passive, always right of the coupler)"))}"`);
   for (const m of sc.modules) {
-    const t = templateFor(m), w = TPL_W[t.img], [lw, lh] = LED_SIZE[t.shape];
-    const leds = t.leds.slice(0, Math.min(ledCount(m), t.leds.length)).map(([x, y], i) =>
-      `<i class="mled ${t.shape}" data-shape="${t.shape}" id="led-${m.position}-${i}" style="left:${x / w * 100}%;top:${y / IMG_H * 100}%;width:${lw / w * 100}%;height:${lh / IMG_H * 100}%"></i>`).join("");
+    const tp = templateFor(m), w = TPL_W[tp.img], [lw, lh] = LED_SIZE[tp.shape];
+    const leds = tp.leds.slice(0, Math.min(ledCount(m), tp.leds.length)).map(([x, y], i) =>
+      `<i class="mled ${tp.shape}" data-shape="${tp.shape}" id="led-${m.position}-${i}" style="left:${x / w * 100}%;top:${y / IMG_H * 100}%;width:${lw / w * 100}%;height:${lh / IMG_H * 100}%"></i>`).join("");
     const short = { DI: "DI", DO: "DO", DIO: "DIO", AI: "AI", AO: "AO", SPECIAL: "SER", UNKNOWN: "?" }[m.kind];
-    h += slice(t.img, `<div class="band ${m.color}">${short}</div>${leds}<div class="plabel ${partLabel(m).length > 7 ? "long" : ""}">${esc(partLabel(m))}</div><div class="pos">${m.position}</div>`,
-      t.tall ? "tall" : "", `data-pos="${m.position}" title="#${m.position} ${esc(partLabel(m))} – ${esc(m.description)}"`);
+    h += slice(tp.img, `<div class="band ${m.color}">${short}</div>${leds}<div class="plabel ${partLabel(m).length > 7 ? "long" : ""}">${esc(partLabel(m))}</div><div class="pos">${m.position}</div>`,
+      tp.tall ? "tall" : "", `data-pos="${m.position}" title="#${m.position} ${esc(partLabel(m))} – ${esc(m.description)}"`);
   }
-  h += slice("600", `<div class="plabel">750-600</div>`, "static", `title="750-600 end module"`);
+  h += slice("600", `<div class="plabel">750-600</div>`, "static", `title="${esc(t("750-600 end module"))}"`);
   return h;
 }
 // ---- coupler LEDs: LINK 1 flashes on every read, I/O LED shows the blink code ----
@@ -127,16 +128,17 @@ function showCouplerStatus(st) {
   setIoLed(st);
   const badge = $("#cpl-badge"), box = $("#cpl-status");
   if (!badge) return;
-  const html = !st ? '<span class="badge idle">not readable</span>'
-    : st.ok ? '<span class="badge ok">OK · I/O LED green</span>'
-    : `<span class="badge bad">I/O LED blink code ${esc(st.blink)}</span>`;
+  const html = !st ? `<span class="badge idle">${t("not readable")}</span>`
+    : st.ok ? `<span class="badge ok">${t("OK · I/O LED green")}</span>`
+    : `<span class="badge bad">${t("I/O LED blink code {code}", { code: esc(st.blink) })}</span>`;
   if (badge.innerHTML !== html) badge.innerHTML = html;
   const boxHtml = st && !st.ok ? `<div class="blinkbox">
       <div class="code">${esc(st.blink)}</div>
       <div><b>${esc(st.title)}</b>${st.detail ? `<div>${esc(st.detail)}</div>` : ""}
-        ${st.action ? `<div class="muted">What to do: ${esc(st.action)}</div>` : ""}
-        <div class="muted" style="font-size:12px">I/O LED: fast red flashing, then ${st.code} red flash(es)${st.arg ? `, then ${st.arg} red flash(es)` : ""}, repeated.
-          Read from registers 0x1020 / 0x1021.</div></div></div>` : "";
+        ${st.action ? `<div class="muted">${t("What to do:")} ${esc(st.action)}</div>` : ""}
+        <div class="muted" style="font-size:12px">${st.arg ? t("I/O LED: fast red flashing, then {code} red flash(es), then {arg} red flash(es), repeated.", { code: st.code, arg: st.arg })
+          : t("I/O LED: fast red flashing, then {code} red flash(es), repeated.", { code: st.code })}
+          ${t("Read from registers 0x1020 / 0x1021.")}</div></div></div>` : "";
   if (box.dataset.h !== boxHtml) { box.innerHTML = boxHtml; box.dataset.h = boxHtml; }
 }
 
@@ -167,17 +169,17 @@ $("#node-address").addEventListener("keydown", e => { if (e.key === "Enter") sca
 $("#btn-scan").onclick = () => scanNode();
 $("#live").onchange = () => setLive($("#live").checked);
 $("#btn-all-off").onclick = async () => {
-  if (!confirm("Switch all digital outputs off and set all analog outputs to 0?")) return;
-  try { await api("POST", "/api/node/outputs-off", { address: node.address }); toast("All outputs off"); pollIO(); }
+  if (!confirm(t("Switch all digital outputs off and set all analog outputs to 0?"))) return;
+  try { await api("POST", "/api/node/outputs-off", { address: node.address }); toast(t("All outputs off")); pollIO(); }
   catch (e) { toast(e.message, true); }
 };
 
 async function scanNode(address) {
   if (address) $("#node-address").value = address;
   const addr = $("#node-address").value.trim();
-  if (!addr) return toast("Enter the node IP address", true);
+  if (!addr) return toast(t("Enter the node IP address"), true);
   setLive(false);
-  $("#node-status").textContent = "Scanning…";
+  $("#node-status").textContent = t("Scanning…");
   $("#btn-scan").disabled = true;
   try {
     const sc = await api("POST", "/api/node/scan", { address: addr });
@@ -185,12 +187,12 @@ async function scanNode(address) {
     node.address = addr; node.scan = sc;
     localStorage.setItem("nodeAddress", addr);
     renderScan(sc);
-    $("#node-status").textContent = `Scanned ${new Date().toLocaleTimeString()}`;
+    $("#node-status").textContent = t("Scanned {time}", { time: nowTime() });
     $("#btn-all-off").disabled = false;
     $("#live").checked = true; setLive(true);
   } catch (e) {
     $("#node-status").textContent = "";
-    toast("Scan failed: " + e.message, true);
+    toast(t("Scan failed:") + " " + e.message, true);
   } finally { $("#btn-scan").disabled = false; }
 }
 
@@ -202,18 +204,18 @@ function setLive(on) {
 
 function renderScan(sc) {
   const c = sc.coupler, img = sc.image;
-  const match = sc.layout_match === null ? '<span class="badge idle">no expected layout</span>'
-    : sc.layout_match ? '<span class="badge ok">matches profile</span>' : '<span class="badge bad">differs from profile</span>';
+  const match = sc.layout_match === null ? `<span class="badge idle">${t("no expected layout")}</span>`
+    : sc.layout_match ? `<span class="badge ok">${t("matches profile")}</span>` : `<span class="badge bad">${t("differs from profile")}</span>`;
   $("#scan-info").innerHTML = `
     <div class="info-bar">
-      <div><b>Coupler</b>${esc(c.part)} ${isSimAddress(node.address) ? '<span class="badge sim">SIMULATED</span>' : ""}</div>
-      <div><b>Firmware</b>${esc(c.firmware || "–")}</div>
-      <div><b>Modules</b>${sc.modules.length}</div>
-      <div><b>Analog in / out</b>${img.analog_in_words} / ${img.analog_out_words} words</div>
-      <div><b>Digital in / out</b>${img.digital_in_bits} / ${img.digital_out_bits} bits</div>
-      <div><b>Watchdog</b>${c.watchdog_time == null ? "–" : c.watchdog_time ? c.watchdog_time * 100 + " ms" : "off"}</div>
-      <div><b>Layout</b>${match}</div>
-      <div><b>Coupler status</b><span id="cpl-badge"></span></div>
+      <div><b>${t("Coupler")}</b>${esc(c.part)} ${isSimAddress(node.address) ? `<span class="badge sim">${t("SIMULATED")}</span>` : ""}</div>
+      <div><b>${t("Firmware")}</b>${esc(c.firmware || "–")}</div>
+      <div><b>${t("Modules")}</b>${sc.modules.length}</div>
+      <div><b>${t("Analog in / out")}</b>${img.analog_in_words} / ${img.analog_out_words} ${t("words")}</div>
+      <div><b>${t("Digital in / out")}</b>${img.digital_in_bits} / ${img.digital_out_bits} ${t("bits")}</div>
+      <div><b>${t("Watchdog")}</b>${c.watchdog_time == null ? "–" : c.watchdog_time ? c.watchdog_time * 100 + " ms" : t("off")}</div>
+      <div><b>${t("Layout")}</b>${match}</div>
+      <div><b>${t("Coupler status")}</b><span id="cpl-badge"></span></div>
     </div>
     <div id="cpl-status"></div>
     ${sc.warnings.filter(w => !w.startsWith("Coupler I/O LED")).length ? `<ul class="warnings">${sc.warnings.filter(w => !w.startsWith("Coupler I/O LED")).map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}`;
@@ -233,6 +235,14 @@ function renderScan(sc) {
   bindCards();
 }
 
+function cardTitle(m) {
+  // digital modules: the server text is "Digital input, 8 ch" - show it in the UI language
+  if (m.kind === "DI") return t("Digital input, {n} ch", { n: m.in_bits });
+  if (m.kind === "DO") return t("Digital output, {n} ch", { n: m.out_bits });
+  if (m.kind === "DIO") return t("Digital I/O, {n} bit", { n: Math.max(m.in_bits, m.out_bits) });
+  return m.part;
+}
+
 function cardHtml(m) {
   let body = "";
   if (m.in_bits) {
@@ -241,21 +251,21 @@ function cardHtml(m) {
   }
   if (m.out_bits) {
     body += `<div class="chan-grid" style="margin-top:${m.in_bits ? 8 : 0}px">${Array.from({ length: m.out_bits }, (_, i) =>
-      `<button class="do-btn" id="do-${m.position}-${i}" data-pos="${m.position}" data-ch="${i + 1}">DO ${i + 1}: OFF</button>`).join("")}</div>`;
+      `<button class="do-btn" id="do-${m.position}-${i}" data-pos="${m.position}" data-ch="${i + 1}">DO ${i + 1}: ${t("OFF")}</button>`).join("")}</div>`;
   }
   if (m.kind === "AI") {
-    body += `<table class="io"><tr><th>Ch</th><th>Raw</th><th>Hex</th><th>Value</th>${m.diag ? "<th>Sensor</th>" : ""}</tr>${Array.from({ length: m.in_words }, (_, i) =>
+    body += `<table class="io"><tr><th>${t("Ch")}</th><th>${t("Raw")}</th><th>Hex</th><th>${t("Value")}</th>${m.diag ? `<th>${t("Sensor")}</th>` : ""}</tr>${Array.from({ length: m.in_words }, (_, i) =>
       `<tr id="air-${m.position}-${i}"><td>${i + 1}</td><td class="num" id="ai-${m.position}-${i}">–</td><td class="num" id="aih-${m.position}-${i}"></td>
        <td id="aie-${m.position}-${i}"></td>${m.diag ? `<td id="aid-${m.position}-${i}" class="muted">–</td>` : ""}</tr>`).join("")}</table>
-      ${m.diag ? `<div class="muted" style="font-size:11px;margin-top:4px">Broken-wire / short-circuit detection: ${m.diag === "rtd" ? "RTD (850 °C / −200 °C limit)" : "4–20 mA status bits"}</div>` : ""}`;
+      ${m.diag ? `<div class="muted" style="font-size:11px;margin-top:4px">${t("Broken-wire / short-circuit detection:")} ${m.diag === "rtd" ? t("RTD (850 °C / −200 °C limit)") : t("4–20 mA status bits")}</div>` : ""}`;
   }
   if (m.kind === "AO") {
-    body += `<table class="io"><tr><th>Ch</th><th>Output (raw)</th><th>Value</th><th>Force</th></tr>${Array.from({ length: m.out_words }, (_, i) =>
+    body += `<table class="io"><tr><th>${t("Ch")}</th><th>${t("Output (raw)")}</th><th>${t("Value")}</th><th>${t("Force")}</th></tr>${Array.from({ length: m.out_words }, (_, i) =>
       `<tr><td>${i + 1}</td><td class="num" id="ao-${m.position}-${i}">–</td><td id="aoe-${m.position}-${i}"></td>
        <td><div class="ao-ctrl" data-pos="${m.position}" data-ch="${i + 1}">
          <input type="range" min="0" max="32767" step="1" value="0">
          <input type="number" min="-32768" max="65535" value="0">
-         <button class="small primary ao-set">Set</button><button class="small ao-zero">0</button>
+         <button class="small primary ao-set">${t("Set")}</button><button class="small ao-zero">0</button>
        </div></td></tr>`).join("")}</table>`;
   }
   if (m.code === 652) {
@@ -263,35 +273,35 @@ function cardHtml(m) {
       <div class="bits" id="ser-bits-${m.position}"></div>
       <div class="fan-mon" data-pos="${m.position}">
         <div class="toolbar" style="margin:8px 0 6px">
-          <b style="font-size:13px">Fan monitor</b>
-          <label class="inline">Slave <input class="f-slave" type="number" min="1" max="247" value="1" style="width:60px"></label>
+          <b style="font-size:13px">${t("Fan monitor")}</b>
+          <label class="inline">${t("Slave")} <input class="f-slave" type="number" min="1" max="247" value="1" style="width:60px"></label>
           <select class="f-model">${fanModels.map(f => `<option value="${esc(f.key)}" ${f.default ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select>
-          <button class="small primary f-read">Read</button>
-          <label class="switch" style="font-size:12px"><input type="checkbox" class="f-auto"> auto</label>
+          <button class="small primary f-read">${t("Read")}</button>
+          <label class="switch" style="font-size:12px"><input type="checkbox" class="f-auto"> ${t("auto")}</label>
         </div>
         <table class="io f-table"></table>
       </div>
-      <details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px"><b>Raw RTU console</b></summary>
+      <details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px"><b>${t("Raw RTU console")}</b></summary>
       <div class="rtu-form" data-pos="${m.position}">
-        <label>Slave<input class="r-slave" type="number" min="1" max="247" value="1"></label>
-        <label>Function<select class="r-fc">
-          <option value="3">03 Read holding</option><option value="4">04 Read input</option>
-          <option value="6">06 Write single</option><option value="16">16 Write multiple</option></select></label>
-        <label>Register<input class="r-reg" type="number" min="0" max="65535" value="0"></label>
-        <label>Count / value(s)<input class="r-val" value="2" title="Count for reads; value or comma separated values for writes"></label>
+        <label>${t("Slave")}<input class="r-slave" type="number" min="1" max="247" value="1"></label>
+        <label>${t("Function")}<select class="r-fc">
+          <option value="3">03 ${t("Read holding")}</option><option value="4">04 ${t("Read input")}</option>
+          <option value="6">06 ${t("Write single")}</option><option value="16">16 ${t("Write multiple")}</option></select></label>
+        <label>${t("Register")}<input class="r-reg" type="number" min="0" max="65535" value="0"></label>
+        <label>${t("Count / value(s)")}<input class="r-val" value="2" title="${esc(t("Count for reads; value or comma separated values for writes"))}"></label>
       </div>
       <div class="toolbar" style="margin-bottom:8px">
-        <button class="small primary r-send">Send RTU request</button>
-        <button class="small r-init">Init module</button>
-        <label class="switch" style="font-size:12px"><input type="checkbox" class="r-swap"> Swap PI byte order</label>
+        <button class="small primary r-send">${t("Send RTU request")}</button>
+        <button class="small r-init">${t("Init module")}</button>
+        <label class="switch" style="font-size:12px"><input type="checkbox" class="r-swap"> ${t("Swap PI byte order")}</label>
       </div>
       <div class="rtu-log" id="rtu-log-${m.position}"></div></details>`;
   } else if (m.kind === "SPECIAL" || m.kind === "UNKNOWN") {
     body += `<div class="muted">In: <span class="num" id="raw-in-${m.position}">–</span><br>Out: <span class="num" id="raw-out-${m.position}">–</span></div>`;
   }
-  const words = m.in_words || m.out_words ? `${m.in_words}/${m.out_words} words` : `${m.in_bits || m.out_bits} bits`;
+  const words = m.in_words || m.out_words ? `${m.in_words}/${m.out_words} ${t("words")}` : `${m.in_bits || m.out_bits} ${t("bits")}`;
   return `<div class="card ${m.color}" id="card-${m.position}">
-    <div class="head"><div><b>#${m.position} ${esc(m.part)}</b> <span id="cardbadge-${m.position}"></span><br><span>${esc(m.description)}</span></div>
+    <div class="head"><div><b>#${m.position} ${esc(cardTitle(m))}</b> <span id="cardbadge-${m.position}"></span><br><span>${esc(m.in_bits || m.out_bits ? cardTitle(m) : m.description)}</span></div>
     <span>${words}<br>ID ${hex4(m.code)}</span></div>
     <div class="body">${body}</div></div>`;
 }
@@ -327,7 +337,7 @@ function bindCards() {
         const rows = await api("POST", "/api/node/fan-read", { address: node.address, module: pos,
           slave: +$(".f-slave", fm).value, model: $(".f-model", fm).value,
           byte_order: $(".r-swap", card).checked ? "high_first" : "low_first" });
-        $(".f-table", fm).innerHTML = `<tr><th>Point</th><th>Register</th><th>Raw</th><th>Value</th></tr>` + rows.map(r =>
+        $(".f-table", fm).innerHTML = `<tr><th>${t("Point")}</th><th>${t("Register")}</th><th>${t("Raw")}</th><th>${t("Value")}</th></tr>` + rows.map(r =>
           `<tr class="sev-${r.severity || ""}"><td>${esc(r.name)}</td><td class="num">${r.type === "holding" ? "HR" : "IR"} ${hex4(r.register)}</td>
            <td class="num">${r.raw == null ? "" : r.raw}</td>
            <td>${esc(r.text)}${r.error ? ` <span class="muted" title="${esc(r.error)}">⚠ ${esc(r.error.slice(0, 40))}</span>` : ""}</td></tr>`).join("");
@@ -363,7 +373,7 @@ function bindCards() {
     $(".r-init", card).onclick = async () => {
       try {
         await api("POST", "/api/node/serial-init", { address: node.address, module: pos, byte_order: order() });
-        $(`#rtu-log-${pos}`).innerHTML += "Module initialized\n";
+        $(`#rtu-log-${pos}`).innerHTML += t("Module initialized") + "\n";
       } catch (e) { toast(e.message, true); }
     };
   });
@@ -371,7 +381,7 @@ function bindCards() {
 
 function setDoBtn(b, on) {
   b.classList.toggle("on", on);
-  b.textContent = `DO ${b.dataset.ch}: ${on ? "ON" : "OFF"}`;
+  b.textContent = `DO ${b.dataset.ch}: ${on ? t("ON") : t("OFF")}`;
 }
 function setLed(id, on) { const el = document.getElementById(id); if (el) el.classList.toggle("on", !!on); }
 function setText(id, t) { const el = document.getElementById(id); if (el && el.textContent !== String(t)) el.textContent = t; }
@@ -397,8 +407,8 @@ async function pollIO() {
         setMled(`led-${p}-${i}`, v.diag ? "r" : v.raw !== 0 ? "g" : "");
         if (m.diag_supported) {
           const cell = document.getElementById(`aid-${p}-${i}`), row = document.getElementById(`air-${p}-${i}`);
-          const txt = v.diag ? "⚠ " + v.diag.text : "OK";
-          if (cell && cell.textContent !== txt) { cell.textContent = txt; cell.title = v.diag ? v.diag.detail : ""; cell.className = v.diag ? "" : "muted"; }
+          const txt = v.diag ? "⚠ " + t(v.diag.text) : t("OK");
+          if (cell && cell.textContent !== txt) { cell.textContent = txt; cell.title = v.diag ? t(v.diag.detail) : ""; cell.className = v.diag ? "" : "muted"; }
           if (row) row.classList.toggle("sev-fault", !!v.diag);
         }
       });
@@ -407,7 +417,7 @@ async function pollIO() {
         const mod = $(`#rack .mod[data-pos="${p}"]`);
         if (mod) mod.classList.toggle("fault", n > 0);
         const b = document.getElementById(`cardbadge-${p}`);
-        const html = n ? `<span class="badge bad">${n} sensor fault${n > 1 ? "s" : ""}</span>` : "";
+        const html = n ? `<span class="badge bad">${t(n > 1 ? "{n} sensor faults" : "{n} sensor fault", { n })}</span>` : "";
         if (b && b.innerHTML !== html) b.innerHTML = html;
       }
       (m.ao || []).forEach((v, i) => {
@@ -418,7 +428,7 @@ async function pollIO() {
       if (m.in_words) setText(`raw-in-${p}`, m.in_words.map(hex4).join(" "));
       if (m.out_words) setText(`raw-out-${p}`, m.out_words.map(hex4).join(" "));
     }
-    $("#node-status").textContent = "Live · " + new Date().toLocaleTimeString();
+    $("#node-status").textContent = t("Live") + " · " + nowTime();
   } catch (e) {
     $("#node-status").textContent = "⚠ " + e.message;
     setMled("cpl-link", ""); setIoLed(null);
@@ -454,32 +464,32 @@ function renderFleet() {
   const sel = new Set($$("#fleet-table .sel:checked").map(c => +c.value));
   $("#fleet-table tbody").innerHTML = fleet.map(n => {
     const s = fleetStatus[n.id];
-    const st = !s ? '<span class="badge idle">–</span>' : s.online ? `<span class="badge ok">online ${s.ms} ms</span>`
-      : `<span class="badge bad" title="${esc(s.error)}">offline</span>`;
-    const lay = !s || !s.online ? "" : s.layout_match === null ? '<span class="badge idle">no profile</span>'
-      : s.layout_match ? '<span class="badge ok">OK</span>' : '<span class="badge bad">mismatch</span>';
+    const st = !s ? '<span class="badge idle">–</span>' : s.online ? `<span class="badge ok">${t("online")} ${s.ms} ms</span>`
+      : `<span class="badge bad" title="${esc(s.error)}">${t("offline")}</span>`;
+    const lay = !s || !s.online ? "" : s.layout_match === null ? `<span class="badge idle">${t("no profile")}</span>`
+      : s.layout_match ? `<span class="badge ok">${t("OK")}</span>` : `<span class="badge bad">${t("mismatch")}</span>`;
     return `<tr><td><input type="checkbox" class="sel" value="${n.id}" ${sel.has(n.id) ? "checked" : ""}></td>
       <td>${esc(n.name)}</td><td>${esc(n.address)}</td><td>${esc(n.location)}</td><td>${st}</td>
       <td>${s && s.online ? s.modules : ""}</td><td>${lay}</td>
-      <td style="white-space:nowrap"><button class="small" data-open="${esc(n.address)}">Open I/O</button>
-        <button class="small" data-edit="${n.id}">Edit</button>
+      <td style="white-space:nowrap"><button class="small" data-open="${esc(n.address)}">${t("Open I/O")}</button>
+        <button class="small" data-edit="${n.id}">${t("Edit")}</button>
         <button class="small danger" data-del="${n.id}">✕</button></td></tr>`;
-  }).join("") || `<tr><td colspan="8" class="muted">No nodes yet. Add them above.</td></tr>`;
+  }).join("") || `<tr><td colspan="8" class="muted">${t("No nodes yet. Add them above.")}</td></tr>`;
   $$("[data-open]").forEach(b => b.onclick = () => { showTab("node"); scanNode(b.dataset.open); });
   $$("[data-del]").forEach(b => b.onclick = async () => {
     const n = fleet.find(x => x.id === +b.dataset.del);
-    if (!confirm(`Remove ${n.name} (${n.address})?`)) return;
+    if (!confirm(t("Remove {name} ({address})?", { name: n.name, address: n.address }))) return;
     fleet = await api("DELETE", "/api/nodes/" + n.id); renderFleet();
   });
   $$("[data-edit]").forEach(b => b.onclick = async () => {
     const n = fleet.find(x => x.id === +b.dataset.edit);
-    const name = prompt("Name", n.name); if (name === null) return;
-    const address = prompt("Address", n.address); if (address === null) return;
-    const location = prompt("Location", n.location || ""); if (location === null) return;
+    const name = prompt(t("Name"), n.name); if (name === null) return;
+    const address = prompt(t("Address"), n.address); if (address === null) return;
+    const location = prompt(t("Location"), n.location || ""); if (location === null) return;
     try { fleet = await api("PUT", "/api/nodes/" + n.id, { name, address, location, notes: n.notes || "" }); renderFleet(); }
     catch (e) { toast(e.message, true); }
   });
-  $("#fleet-status").textContent = `${fleet.length} node(s)`;
+  $("#fleet-status").textContent = t("{n} node(s)", { n: fleet.length });
 }
 
 $("#sel-all").onchange = e => $$("#fleet-table .sel").forEach(c => c.checked = e.target.checked);
@@ -493,26 +503,26 @@ $("#btn-add-range").onclick = async () => {
   try {
     const r = await api("POST", "/api/nodes/import", { prefix: $("#r-prefix").value, first_ip: $("#r-first").value,
       count: +$("#r-count").value, port: $("#r-port").value ? +$("#r-port").value : null });
-    fleet = r.nodes; renderFleet(); toast(`${r.added} node(s) added`);
+    fleet = r.nodes; renderFleet(); toast(t("{n} node(s) added", { n: r.added }));
   } catch (e) { toast(e.message, true); }
 };
 $("#btn-import").onclick = async () => {
   try {
     const r = await api("POST", "/api/nodes/import", { csv: $("#csv-text").value });
-    fleet = r.nodes; renderFleet(); toast(`${r.added} node(s) imported`);
+    fleet = r.nodes; renderFleet(); toast(t("{n} node(s) imported", { n: r.added }));
   } catch (e) { toast(e.message, true); }
 };
 let checking = false, autoCheckTimer = null;
 async function checkAllNodes(auto = false) {
   if (checking) return;            // previous round still running (offline nodes take longer)
   checking = true;
-  if (!auto) $("#fleet-status").textContent = "Checking all nodes…";
+  if (!auto) $("#fleet-status").textContent = t("Checking all nodes…");
   try {
     const res = await api("POST", "/api/nodes/scan-all");
     res.forEach(r => fleetStatus[r.id] = r);
     renderFleet();
     const on = res.filter(r => r.online).length;
-    $("#fleet-status").textContent = `${on}/${res.length} online · checked ${new Date().toLocaleTimeString()}`;
+    $("#fleet-status").textContent = t("{on}/{total} online · checked {time}", { on, total: res.length, time: nowTime() });
   } catch (e) {
     if (auto) $("#fleet-status").textContent = "⚠ " + e.message; else toast(e.message, true);
   } finally { checking = false; }
@@ -529,9 +539,9 @@ function setAutoCheck(on) {
 $("#auto-check").onchange = e => setAutoCheck(e.target.checked);
 $("#btn-test-selected").onclick = () => {
   const ids = $$("#fleet-table .sel:checked").map(c => +c.value);
-  if (!ids.length) return toast("Select the nodes to test", true);
+  if (!ids.length) return toast(t("Select the nodes to test"), true);
   const names = fleet.filter(n => ids.includes(n.id)).map(n => n.name);
-  $("#run-dialog-nodes").textContent = `${ids.length} node(s): ${names.join(", ")}`;
+  $("#run-dialog-nodes").textContent = t("{n} node(s):", { n: ids.length }) + " " + names.join(", ");
   $("#run-operator").value = localStorage.getItem("operator") || "";
   const dlg = $("#run-dialog");
   dlg.returnValue = "";
@@ -555,12 +565,12 @@ async function loadRuns() {
   const runs = await api("GET", "/api/runs");
   $("#runs-table tbody").innerHTML = runs.map(r => {
     const s = r.summary || {};
-    return `<tr><td>${r.id}</td><td>${fmtTime(r.started)}</td><td>${esc(r.status)}</td><td>${esc(r.operator)}</td>
+    return `<tr><td>${r.id}</td><td>${fmtTime(r.started)}</td><td>${esc(t(r.status))}</td><td>${esc(r.operator)}</td>
       <td>${r.node_ids.length}</td><td>${s.nodes_ok ?? ""}</td><td>${s.nodes_failed ?? ""}</td>
       <td class="${s.fail ? "FAIL" : ""}">${s.fail ?? ""}</td><td class="${s.warn ? "WARN" : ""}">${s.warn ?? ""}</td>
-      <td style="white-space:nowrap"><button class="small" data-run="${r.id}">Open</button>
+      <td style="white-space:nowrap"><button class="small" data-run="${r.id}">${t("Open")}</button>
         <a href="/api/runs/${r.id}/pdf"><button class="small">PDF</button></a></td></tr>`;
-  }).join("") || `<tr><td colspan="10" class="muted">No test runs yet. Start one from the Fleet tab.</td></tr>`;
+  }).join("") || `<tr><td colspan="10" class="muted">${t("No test runs yet. Start one from the Fleet tab.")}</td></tr>`;
   $$("[data-run]").forEach(b => b.onclick = () => watchRun(+b.dataset.run));
   if (!watchedRun && runs.length) watchRun(runs[0].id);
 }
@@ -597,11 +607,11 @@ function renderRun(r) {
 
   let progressTable = "";
   if (prog.length) {
-    progressTable = `<table class="data" style="margin-bottom:14px"><thead><tr><th>Node</th><th>Address</th><th>State</th>
-      <th>Current step</th><th>Pass</th><th>Fail</th><th>Warn</th><th></th></tr></thead><tbody>${prog.map(p => {
+    progressTable = `<table class="data" style="margin-bottom:14px"><thead><tr><th>${t("Node")}</th><th>${t("Address")}</th><th>${t("State")}</th>
+      <th>${t("Current step")}</th><th>${t("Pass")}</th><th>${t("Fail")}</th><th>${t("Warn")}</th><th></th></tr></thead><tbody>${prog.map(p => {
         const tot = p.pass + p.fail + p.warn || 1;
         const badge = p.state === "done" ? (p.fail ? "bad" : "ok") : p.state === "error" ? "bad" : p.state === "running" ? "warn" : "idle";
-        return `<tr><td>${esc(p.name)}</td><td>${esc(p.address)}</td><td><span class="badge ${badge}">${esc(p.state)}</span></td>
+        return `<tr><td>${esc(p.name)}</td><td>${esc(p.address)}</td><td><span class="badge ${badge}">${esc(t(p.state))}</span></td>
           <td>${esc(p.step)}</td><td>${p.pass}</td><td class="${p.fail ? "FAIL" : ""}">${p.fail}</td><td class="${p.warn ? "WARN" : ""}">${p.warn}</td>
           <td><div class="progress"><div class="p" style="width:${p.pass / tot * 100}%"></div><div class="f" style="width:${p.fail / tot * 100}%"></div><div class="w" style="width:${p.warn / tot * 100}%"></div></div></td></tr>`;
       }).join("")}</tbody></table>`;
@@ -611,35 +621,35 @@ function renderRun(r) {
   let cur = null;
   for (const p of r.problems) {
     if (p.node_name !== cur) { cur = p.node_name; punch += `<tr class="group"><td colspan="6">${esc(p.node_name)} <span class="muted">${esc(p.address)}</span></td></tr>`; }
-    punch += `<tr><td class="${p.status}">${p.status}</td><td>${esc(p.step)}</td><td>${esc(p.item)}</td>
+    punch += `<tr><td class="${p.status}">${t(p.status)}</td><td>${esc(t(p.step))}</td><td>${esc(p.item)}</td>
       <td>${esc(p.expected)}</td><td>${esc(p.actual)}</td><td>${esc(p.message)}</td></tr>`;
   }
-  punch = r.problems.length ? `<table class="data"><thead><tr><th>Status</th><th>Step</th><th>Item</th><th>Expected</th><th>Actual</th><th>Problem</th></tr></thead><tbody>${punch}</tbody></table>`
-    : `<p class="muted">${running ? "No problems so far." : "No problems found."}</p>`;
+  punch = r.problems.length ? `<table class="data"><thead><tr><th>${t("Status")}</th><th>${t("Step")}</th><th>${t("Item")}</th><th>${t("Expected")}</th><th>${t("Actual")}</th><th>${t("Problem")}</th></tr></thead><tbody>${punch}</tbody></table>`
+    : `<p class="muted">${running ? t("No problems so far.") : t("No problems found.")}</p>`;
 
   $("#run-active").innerHTML = `<div class="panel">
-    <div class="run-head"><h3>Run #${r.id} · ${esc(r.status)} <span class="muted" style="font-weight:400">· ${fmtTime(r.started)} · ${esc(r.operator || "")}</span></h3>
+    <div class="run-head"><h3>${t("Run")} #${r.id} · ${esc(t(r.status))} <span class="muted" style="font-weight:400">· ${fmtTime(r.started)} · ${esc(r.operator || "")}</span></h3>
       <div class="toolbar" style="margin:0">
-        ${running ? `<button class="danger" id="btn-cancel-run">Cancel run</button>` : ""}
-        <a href="/api/runs/${r.id}/pdf"><button class="primary">PDF punch list</button></a>
-        <a href="/api/runs/${r.id}/pdf?full=true"><button>PDF full results</button></a>
-        <a href="/api/runs/${r.id}/report" target="_blank"><button>Printable punch list</button></a>
-        <a href="/api/runs/${r.id}/csv?problems=true"><button>Punch list CSV</button></a>
-        <a href="/api/runs/${r.id}/csv?problems=false"><button>All results CSV</button></a>
-        <a href="/api/runs/${r.id}/report?full=true" target="_blank"><button>Full report</button></a>
+        ${running ? `<button class="danger" id="btn-cancel-run">${t("Cancel run")}</button>` : ""}
+        <a href="/api/runs/${r.id}/pdf"><button class="primary">${t("PDF punch list")}</button></a>
+        <a href="/api/runs/${r.id}/pdf?full=true"><button>${t("PDF full results")}</button></a>
+        <a href="/api/runs/${r.id}/report" target="_blank"><button>${t("Printable punch list")}</button></a>
+        <a href="/api/runs/${r.id}/csv?problems=true"><button>${t("Punch list CSV")}</button></a>
+        <a href="/api/runs/${r.id}/csv?problems=false"><button>${t("All results CSV")}</button></a>
+        <a href="/api/runs/${r.id}/report?full=true" target="_blank"><button>${t("Full report")}</button></a>
       </div></div>
     <div class="summary">
-      <div><span class="muted">Nodes</span><b>${prog.length ? `${done}/${prog.length}` : (s.nodes ?? "–")}</b></div>
-      <div class="${nodesFailed ? "bad" : "good"}"><span class="muted">Nodes with faults</span><b>${nodesFailed ?? "–"}</b></div>
-      <div class="${fails ? "bad" : "good"}"><span class="muted">Failures</span><b>${fails ?? "–"}</b></div>
-      <div class="${warns ? "warn" : ""}"><span class="muted">Warnings</span><b>${warns ?? "–"}</b></div>
-      <div class="${sensors ? "bad" : "good"}" title="Broken wire / short circuit on assigned analog inputs"><span class="muted">Sensor faults</span><b>${sensors ?? "–"}</b></div>
-      ${casesRun ? `<div class="${casesFailed ? "bad" : "good"}" title="Profile test cases${s.burn_in_cycles > 1 ? `, burn-in ${s.burn_in_cycles} cycles` : ""}"><span class="muted">Test cases passed</span><b>${casesRun - casesFailed}/${casesRun}</b></div>` : ""}
+      <div><span class="muted">${t("Nodes")}</span><b>${prog.length ? `${done}/${prog.length}` : (s.nodes ?? "–")}</b></div>
+      <div class="${nodesFailed ? "bad" : "good"}"><span class="muted">${t("Nodes with faults")}</span><b>${nodesFailed ?? "–"}</b></div>
+      <div class="${fails ? "bad" : "good"}"><span class="muted">${t("Failures")}</span><b>${fails ?? "–"}</b></div>
+      <div class="${warns ? "warn" : ""}"><span class="muted">${t("Warnings")}</span><b>${warns ?? "–"}</b></div>
+      <div class="${sensors ? "bad" : "good"}" title="${esc(t("Broken wire / short circuit on assigned analog inputs"))}"><span class="muted">${t("Sensor faults")}</span><b>${sensors ?? "–"}</b></div>
+      ${casesRun ? `<div class="${casesFailed ? "bad" : "good"}" title="${esc(t("Profile test cases"))}${s.burn_in_cycles > 1 ? `, ${esc(t("burn-in · {n} cycles", { n: s.burn_in_cycles }))}` : ""}"><span class="muted">${t("Test cases passed")}</span><b>${casesRun - casesFailed}/${casesRun}</b></div>` : ""}
     </div>
     ${progressTable}
-    <h3>Punch list</h3>${punch}</div>`;
+    <h3>${t("Punch list")}</h3>${punch}</div>`;
   const cb = $("#btn-cancel-run");
-  if (cb) cb.onclick = async () => { if (confirm("Cancel this run? Nodes will be put in safe state.")) await api("POST", `/api/runs/${r.id}/cancel`); };
+  if (cb) cb.onclick = async () => { if (confirm(t("Cancel this run? Nodes will be put in safe state."))) await api("POST", `/api/runs/${r.id}/cancel`); };
 }
 
 // =====================================================================
@@ -661,23 +671,23 @@ function renderCases() {
   const byNode = new Map();
   rows.forEach(c => { if (!byNode.has(c.node_id)) byNode.set(c.node_id, []); byNode.get(c.node_id).push(c); });
   const cycles = Math.max(1, ...rows.map(c => c.cycle));
-  let html = `<div class="panel"><h3>Test cases ${cycles > 1 ? `<small class="muted">burn-in · ${cycles} cycles</small>` : ""}</h3>`;
+  let html = `<div class="panel"><h3>${t("Test cases")} ${cycles > 1 ? `<small class="muted">${t("burn-in · {n} cycles", { n: cycles })}</small>` : ""}</h3>`;
   for (const [nodeId, list] of byNode) {
     const names = [...new Map(list.map(c => [c.idx, c.name])).entries()].sort((a, b) => a[0] - b[0]);
     const passed = list.filter(c => c.status === "PASS").length;
     html += `<div class="case-node"><div class="case-node-head"><b>${esc(list[0].node_name)}</b>
       <span class="muted">${esc(list[0].address)}</span>
-      <span class="badge ${passed === list.length ? "ok" : "bad"}">${passed === list.length ? "✓" : "✗"} ${passed}/${list.length} passed</span></div>
-      <div class="matrix-wrap"><table class="matrix"><thead><tr><th>Case</th>${cycles > 1
-        ? Array.from({ length: cycles }, (_, i) => `<th title="Cycle ${i + 1}">${i + 1}</th>`).join("") : "<th>Result</th>"}
-        ${cycles > 1 ? "<th>Pass rate</th>" : ""}</tr></thead><tbody>`;
+      <span class="badge ${passed === list.length ? "ok" : "bad"}">${passed === list.length ? "✓" : "✗"} ${t("{ok}/{n} passed", { ok: passed, n: list.length })}</span></div>
+      <div class="matrix-wrap"><table class="matrix"><thead><tr><th>${t("Case")}</th>${cycles > 1
+        ? Array.from({ length: cycles }, (_, i) => `<th title="${t("Cycle")} ${i + 1}">${i + 1}</th>`).join("") : `<th>${t("Result")}</th>`}
+        ${cycles > 1 ? `<th>${t("Pass rate")}</th>` : ""}</tr></thead><tbody>`;
     for (const [idx, name] of names) {
       const cells = Array.from({ length: cycles }, (_, i) => list.find(c => c.idx === idx && c.cycle === i + 1));
       const done = cells.filter(Boolean);
       const ok = done.filter(c => c.status === "PASS").length;
       html += `<tr><td class="case-name">#${idx} ${esc(name)}</td>${cells.map(c => !c ? `<td class="cell"></td>` :
-        `<td class="cell"><button class="cellbtn ${c.status}" data-case="${c.id}" data-node="${nodeId}" title="Cycle ${c.cycle}: ${c.status}">${
-          c.status === "PASS" ? "✓" : "✗"}${cycles > 1 ? "" : " " + c.status}</button></td>`).join("")}
+        `<td class="cell"><button class="cellbtn ${c.status}" data-case="${c.id}" data-node="${nodeId}" title="${t("Cycle")} ${c.cycle}: ${t(c.status)}">${
+          c.status === "PASS" ? "✓" : "✗"}${cycles > 1 ? "" : " " + t(c.status)}</button></td>`).join("")}
         ${cycles > 1 ? `<td class="muted">${ok}/${done.length}</td>` : ""}</tr>`;
     }
     html += `</tbody></table></div><div class="case-detail" id="case-detail-${nodeId}"></div></div>`;
@@ -700,17 +710,17 @@ async function openCase(nodeId, caseId) {
     const c = await api("GET", `/api/runs/${casesView.runId}/cases/${caseId}`);
     const d = c.detail;
     box.innerHTML = `<div class="case-card">
-      <div class="case-title"><span class="badge ${c.status === "PASS" ? "ok" : "bad"}">${c.status === "PASS" ? "✓ PASS" : "✗ FAIL"}</span>
-        <b>#${c.idx} ${esc(c.name)}</b><span class="muted">cycle ${c.cycle} · hold ${d.hold_s} s${d.settle_s ? ` · settle ${d.settle_s} s` : ""}</span></div>
+      <div class="case-title"><span class="badge ${c.status === "PASS" ? "ok" : "bad"}">${c.status === "PASS" ? "✓ " + t("PASS") : "✗ " + t("FAIL")}</span>
+        <b>#${c.idx} ${esc(c.name)}</b><span class="muted">${t("cycle")} ${c.cycle} · ${t("hold")} ${d.hold_s} s${d.settle_s ? ` · ${t("settle")} ${d.settle_s} s` : ""}</span></div>
       ${d.error ? `<div class="warnings" style="list-style:none;padding-left:14px">${esc(d.error)}</div>` : ""}
       <div class="case-cols">
-        <div><div class="case-sub">Set</div>${(d.actions || []).map(a => `<div class="case-act">${esc(a)}</div>`).join("") || '<div class="muted">–</div>'}</div>
-        <div style="flex:2"><div class="case-sub">Pass criteria</div>
-          <table class="io"><tr><th>Point</th><th>Expected</th><th>Measured</th><th></th></tr>
-          ${(d.expectations || []).map(e => `<tr><td>${esc(e.point)}</td><td>${esc(e.expected)} <span class="muted">(${esc(e.when)})</span></td>
-            <td>${esc(e.actual)}</td><td class="${e.status}">${e.status === "PASS" ? "✓ PASS" : "✗ FAIL"}</td></tr>`).join("") || '<tr><td class="muted">no expectations</td></tr>'}</table></div>
+        <div><div class="case-sub">${t("Set")}</div>${(d.actions || []).map(a => `<div class="case-act">${esc(a)}</div>`).join("") || '<div class="muted">–</div>'}</div>
+        <div style="flex:2"><div class="case-sub">${t("Pass criteria")}</div>
+          <table class="io"><tr><th>${t("Point")}</th><th>${t("Expected")}</th><th>${t("Measured")}</th><th></th></tr>
+          ${(d.expectations || []).map(e => `<tr><td>${esc(e.point)}</td><td>${esc(e.expected)} <span class="muted">(${esc(t(e.when))})</span></td>
+            <td>${esc(e.actual)}</td><td class="${e.status}">${e.status === "PASS" ? "✓ " + t("PASS") : "✗ " + t("FAIL")}</td></tr>`).join("") || `<tr><td class="muted">${t("no expectations")}</td></tr>`}</table></div>
       </div>
-      <div class="case-sub" style="margin-top:10px">Fingerprint <span class="muted" style="font-weight:400">· hover for values · dashed = pass limit</span></div>
+      <div class="case-sub" style="margin-top:10px">${t("Fingerprint")} <span class="muted" style="font-weight:400">· ${t("hover for values · dashed = pass limit")}</span></div>
       <div class="fp" id="fp-${nodeId}"></div></div>`;
     drawFingerprint(document.getElementById(`fp-${nodeId}`), c.trace, d.settle_s);
   } catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
@@ -718,11 +728,11 @@ async function openCase(nodeId, caseId) {
 
 // Small multiples: one row per signal, each on its own scale, sharing the time axis (never a dual axis).
 function drawFingerprint(el, trace, settle) {
-  const t = trace.t || [], series = trace.series || [];
-  if (!t.length || !series.length) { el.innerHTML = '<div class="muted">No samples recorded.</div>'; return; }
+  const ts = trace.t || [], series = trace.series || [];
+  if (!ts.length || !series.length) { el.innerHTML = `<div class="muted">${t("No samples recorded.")}</div>`; return; }
   const W = Math.max(520, el.clientWidth || 900), LBL = 210, VAL = 120, X0 = LBL, X1 = W - VAL;
   const rowH = s => s.digital ? 30 : 48, GAP = 8, AX = 26;
-  const tMax = Math.max(t[t.length - 1], 0.001);
+  const tMax = Math.max(ts[ts.length - 1], 0.001);
   const x = tt => X0 + (tt / tMax) * (X1 - X0);
   let y0 = 4, svg = "";
   const rows = [];
@@ -737,7 +747,7 @@ function drawFingerprint(el, trace, settle) {
     const y = v => y0 + h - ((v - lo) / (hi - lo)) * h;
     rows.push({ s, y, y0, h });
     const last = [...s.values].reverse().find(v => v != null);
-    const fmtv = v => v == null ? "–" : s.digital ? (v ? "ON" : "OFF") : (Math.abs(v) >= 100 ? v.toFixed(0) : (+v.toFixed(2)).toString());
+    const fmtv = v => v == null ? "–" : s.digital ? (v ? t("ON") : t("OFF")) : (Math.abs(v) >= 100 ? v.toFixed(0) : (+v.toFixed(2)).toString());
     svg += `<text x="0" y="${y0 + h / 2 + 4}" class="fp-label">${esc(s.label)}</text>`;
     if (!s.digital && s.unit) svg += `<text x="0" y="${y0 + h / 2 + 18}" class="fp-unit">${esc(s.unit)}</text>`;
     svg += `<line x1="${X0}" x2="${X1}" y1="${y0 + h}" y2="${y0 + h}" class="fp-grid"/>`;
@@ -745,7 +755,7 @@ function drawFingerprint(el, trace, settle) {
     let d = "", prev = null;
     s.values.forEach((v, i) => {
       if (v == null) { prev = null; return; }
-      const px = x(t[i]), py = y(v);
+      const px = x(ts[i]), py = y(v);
       if (prev == null) d += `M${px.toFixed(1)},${py.toFixed(1)}`;
       else d += s.digital ? `H${px.toFixed(1)}V${py.toFixed(1)}` : `L${px.toFixed(1)},${py.toFixed(1)}`;
       prev = v;
@@ -761,8 +771,8 @@ function drawFingerprint(el, trace, settle) {
   const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find(s => tMax / s <= 8) || 600;
   let ax = `<line x1="${X0}" x2="${X1}" y1="${y0}" y2="${y0}" class="fp-axis"/>`;
   for (let tt = 0; tt <= tMax + 1e-9; tt += step) ax += `<line x1="${x(tt)}" x2="${x(tt)}" y1="${y0}" y2="${y0 + 4}" class="fp-axis"/><text x="${x(tt)}" y="${y0 + 16}" class="fp-unit" text-anchor="middle">${+tt.toFixed(1)} s</text>`;
-  if (settle) ax += `<line x1="${x(settle)}" x2="${x(settle)}" y1="0" y2="${y0}" class="fp-settle"/><text x="${x(settle) + 3}" y="10" class="fp-unit">settle</text>`;
-  el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Signal fingerprint">${svg}${ax}
+  if (settle) ax += `<line x1="${x(settle)}" x2="${x(settle)}" y1="0" y2="${y0}" class="fp-settle"/><text x="${x(settle) + 3}" y="10" class="fp-unit">${t("settle")}</text>`;
+  el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("Fingerprint"))}">${svg}${ax}
     <line class="fp-cross" x1="0" x2="0" y1="0" y2="${y0}" visibility="hidden"/><g class="fp-dots"></g>
     <rect x="${X0}" y="0" width="${X1 - X0}" height="${y0}" fill="transparent" class="fp-hit"/></svg><div class="fp-tip" hidden></div>`;
   const svgEl = el.querySelector("svg"), cross = el.querySelector(".fp-cross"), dots = el.querySelector(".fp-dots"), tip = el.querySelector(".fp-tip");
@@ -770,14 +780,14 @@ function drawFingerprint(el, trace, settle) {
   hit.addEventListener("mousemove", ev => {
     const r = svgEl.getBoundingClientRect(), mx = (ev.clientX - r.left) * (W / r.width);
     const tt = (mx - X0) / (X1 - X0) * tMax;
-    let i = 0; for (let k = 1; k < t.length; k++) if (Math.abs(t[k] - tt) < Math.abs(t[i] - tt)) i = k;
-    const px = x(t[i]);
+    let i = 0; for (let k = 1; k < ts.length; k++) if (Math.abs(ts[k] - tt) < Math.abs(ts[i] - tt)) i = k;
+    const px = x(ts[i]);
     cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("visibility", "visible");
     dots.innerHTML = rows.map(({ s, y }) => s.values[i] == null ? "" : `<circle cx="${px}" cy="${y(s.values[i])}" r="4" class="fp-dot"/>`).join("");
     tip.hidden = false;
-    tip.innerHTML = `<b>${t[i]} s</b>` + rows.map(({ s }) => {
+    tip.innerHTML = `<b>${ts[i]} s</b>` + rows.map(({ s }) => {
       const v = s.values[i];
-      return `<div><span class="muted">${esc(s.label)}</span> ${v == null ? "–" : s.digital ? (v ? "ON" : "OFF") : (+v.toFixed(2)) + " " + esc(s.unit || "")}</div>`;
+      return `<div><span class="muted">${esc(s.label)}</span> ${v == null ? "–" : s.digital ? (v ? t("ON") : t("OFF")) : (+v.toFixed(2)) + " " + esc(s.unit || "")}</div>`;
     }).join("");
     const left = px / W * r.width;
     tip.style.left = Math.min(left + 14, r.width - 240) + "px";
@@ -794,24 +804,24 @@ async function loadProfile() {
 }
 $("#btn-reload-profile").onclick = loadProfile;
 $("#btn-default-profile").onclick = async () => {
-  if (!confirm("Replace the editor contents with the factory default profile? (Not saved until you click Save.)")) return;
+  if (!confirm(t("Replace the editor contents with the factory default profile? (Not saved until you click Save.)"))) return;
   $("#profile-text").value = await api("GET", "/api/profile/default");
 };
 $("#btn-save-profile").onclick = async () => {
   try {
     await api("PUT", "/api/profile", { yaml: $("#profile-text").value });
-    $("#profile-status").textContent = "Saved " + new Date().toLocaleTimeString();
-    toast("Profile saved");
+    $("#profile-status").textContent = t("Saved {time}", { time: nowTime() });
+    toast(t("Profile saved"));
   } catch (e) { toast(e.message, true); }
 };
 $("#btn-learn").onclick = async () => {
   const address = $("#learn-address").value.trim() || node.address;
-  if (!address) return toast("Enter the IP of a known-good node", true);
-  if (!confirm(`Overwrite expected_layout with the modules found on ${address}?`)) return;
+  if (!address) return toast(t("Enter the IP of a known-good node"), true);
+  if (!confirm(t("Overwrite expected_layout with the modules found on {address}?", { address }))) return;
   try {
     const r = await api("POST", "/api/profile/learn", { address });
     await loadProfile();
-    toast(`Learned ${r.layout.length} modules from ${address}`);
+    toast(t("Learned {n} modules from {address}", { n: r.layout.length, address }));
   } catch (e) { toast(e.message, true); }
 };
 $("#profile-text").addEventListener("keydown", e => {
@@ -831,7 +841,7 @@ async function loadSettings() {
   const img = $("#logo");
   if (settings.has_logo) { img.src = "/api/logo?t=" + Date.now(); img.classList.add("show"); }
   else { img.removeAttribute("src"); img.classList.remove("show"); }
-  if (settings.site_name) document.title = settings.site_name + " – WAGO Node Tester";
+  if (settings.site_name) document.title = settings.site_name + " – WAGO " + t("Node Tester");
 }
 
 function currentTheme() { return document.documentElement.getAttribute("data-theme") || "light"; }
@@ -847,9 +857,9 @@ setTheme(currentTheme());
 
 function renderSetup() {
   $("#set-site").value = settings.site_name || "";
-  $("#logo-preview").innerHTML = settings.has_logo ? `<img src="/api/logo?t=${Date.now()}" alt="logo">` : "No logo";
+  $("#logo-preview").innerHTML = settings.has_logo ? `<img src="/api/logo?t=${Date.now()}" alt="logo">` : esc(t("No logo"));
   const parts = settings.digital_parts || {};
-  $("#parts-grid").innerHTML = PART_KEYS.map(k => `<span>${k.startsWith("DI") ? "Digital in" : "Digital out"}, ${k.slice(2)} ch</span>
+  $("#parts-grid").innerHTML = PART_KEYS.map(k => `<span>${t(k.startsWith("DI") ? "Digital in, {n} ch" : "Digital out, {n} ch", { n: k.slice(2) })}</span>
     <input data-part="${k}" value="${esc(parts[k] || "")}" placeholder="${k}">`).join("");
   $$("input[name=theme]").forEach(r => r.checked = r.value === currentTheme());
 }
@@ -860,14 +870,14 @@ $("#logo-file").onchange = e => {
   rd.onload = async () => {
     try {
       await api("POST", "/api/settings/logo", { filename: f.name, data: rd.result });
-      await loadSettings(); renderSetup(); toast("Logo updated");
+      await loadSettings(); renderSetup(); toast(t("Logo updated"));
     } catch (err) { toast(err.message, true); }
     e.target.value = "";
   };
   rd.readAsDataURL(f);
 };
 $("#btn-logo-remove").onclick = async () => {
-  await api("DELETE", "/api/settings/logo"); await loadSettings(); renderSetup(); toast("Logo removed");
+  await api("DELETE", "/api/settings/logo"); await loadSettings(); renderSetup(); toast(t("Logo removed"));
 };
 $("#btn-save-setup").onclick = async () => {
   const digital_parts = {};
@@ -876,7 +886,7 @@ $("#btn-save-setup").onclick = async () => {
     await api("PUT", "/api/settings", { site_name: $("#set-site").value, digital_parts });
     await loadSettings(); renderSetup();
     if (node.scan) $("#rack").innerHTML = rackHtml(node.scan), renderScan(node.scan);
-    toast("Setup saved");
+    toast(t("Setup saved"));
   } catch (e) { toast(e.message, true); }
 };
 
@@ -891,7 +901,7 @@ async function loadSim() {
     sim.layout = [...r.layout]; sim.saved = [...r.layout]; sim.options = r.options; sim.expected = r.expected_layout;
     sim.preview = r.preview; sim.dirty = false;
     $("#sim-add-select").innerHTML = simOptionsHtml("");
-    renderSim(r.is_default ? "Built-in default layout" : "Custom layout");
+    renderSim(r.is_default ? t("Built-in default layout") : t("Custom layout"));
   } catch (e) { toast(e.message, true); }
 }
 function simOptionsHtml(selected) {
@@ -905,25 +915,25 @@ function renderSim(statusText) {
   const mods = pv ? pv.modules : [];
   $("#sim-table tbody").innerHTML = sim.layout.map((k, i) => {
     const m = mods[i] || {};
-    const pi = m.in_bits || m.out_bits ? `${m.in_bits ? m.in_bits + " DI bits" : ""}${m.in_bits && m.out_bits ? ", " : ""}${m.out_bits ? m.out_bits + " DO bits" : ""}`
-      : `${m.in_words || 0} in / ${m.out_words || 0} out words`;
+    const pi = m.in_bits || m.out_bits ? `${m.in_bits ? t("{n} DI bits", { n: m.in_bits }) : ""}${m.in_bits && m.out_bits ? ", " : ""}${m.out_bits ? t("{n} DO bits", { n: m.out_bits }) : ""}`
+      : t("{i} in / {o} out words", { i: m.in_words || 0, o: m.out_words || 0 });
     return `<tr><td>${i + 1}</td>
       <td><select data-i="${i}" class="sim-sel">${simOptionsHtml(k)}</select></td>
       <td><span class="sw ${m.color || "grey"}"></span>${esc(m.kind || "")}</td>
       <td class="muted">${pi}</td>
       <td style="white-space:nowrap"><button class="small" data-up="${i}" ${i === 0 ? "disabled" : ""}>↑</button>
         <button class="small" data-down="${i}" ${i === sim.layout.length - 1 ? "disabled" : ""}>↓</button>
-        <button class="small" data-dup="${i}" title="Duplicate">⧉</button>
+        <button class="small" data-dup="${i}" title="${esc(t("Duplicate"))}">⧉</button>
         <button class="small danger" data-rm="${i}">✕</button></td></tr>`;
-  }).join("") || `<tr><td colspan="5" class="muted">No modules. Add some below.</td></tr>`;
-  $("#sim-count").textContent = `${sim.layout.length} module(s)`;
+  }).join("") || `<tr><td colspan="5" class="muted">${t("No modules. Add some below.")}</td></tr>`;
+  $("#sim-count").textContent = t("{n} module(s)", { n: sim.layout.length });
   if (pv) {
     $("#sim-rack").innerHTML = rackHtml(pv, "simulate").replace(/ id="[^"]*"/g, "");
     const img = pv.image;
     const match = sim.expected.length ? (JSON.stringify(sim.expected) === JSON.stringify(sim.layout)
-      ? '<span class="badge ok">matches the profile\'s expected layout</span>' : '<span class="badge warn">differs from the profile\'s expected layout</span>') : "";
-    $("#sim-status").innerHTML = `${esc(statusText || "")}${sim.dirty ? ' · <b style="color:var(--warn)">unsaved changes</b>' : ""} ·
-      process image ${img.analog_in_words}/${img.analog_out_words} words, ${img.digital_in_bits}/${img.digital_out_bits} digital bits ${match}`;
+      ? `<span class="badge ok">${t("matches the profile's expected layout")}</span>` : `<span class="badge warn">${t("differs from the profile's expected layout")}</span>`) : "";
+    $("#sim-status").innerHTML = `${esc(statusText || "")}${sim.dirty ? ` · <b style="color:var(--warn)">${t("unsaved changes")}</b>` : ""} ·
+      ${t("process image {aw} words, {db} digital bits", { aw: `${img.analog_in_words}/${img.analog_out_words}`, db: `${img.digital_in_bits}/${img.digital_out_bits}` })} ${match}`;
   }
   $$(".sim-sel").forEach(sel => sel.onchange = () => { sim.layout[+sel.dataset.i] = sel.value; simChanged(); });
   $$("[data-up]").forEach(b => b.onclick = () => { const i = +b.dataset.up; [sim.layout[i - 1], sim.layout[i]] = [sim.layout[i], sim.layout[i - 1]]; simChanged(); });
@@ -940,27 +950,27 @@ async function simChanged(statusText) {
 }
 $("#sim-add").onclick = () => { sim.layout.push($("#sim-add-select").value); simChanged(); };
 $("#sim-from-profile").onclick = () => {
-  if (!sim.expected.length) return toast("The profile has no expected_layout yet", true);
-  sim.layout = [...sim.expected]; simChanged("Copied from the profile");
+  if (!sim.expected.length) return toast(t("The profile has no expected_layout yet"), true);
+  sim.layout = [...sim.expected]; simChanged(t("Copied from the profile"));
 };
 $("#sim-from-node").onclick = async () => {
-  const addr = prompt("IP address of the node to copy the module list from", localStorage.getItem("nodeAddress") || "");
+  const addr = prompt(t("IP address of the node to copy the module list from"), localStorage.getItem("nodeAddress") || "");
   if (!addr) return;
   try {
     const r = await api("POST", "/api/node/scan", { address: addr });
-    sim.layout = r.modules.map(m => m.key); simChanged(`Copied from ${addr}`);
+    sim.layout = r.modules.map(m => m.key); simChanged(t("Copied from {address}", { address: addr }));
   } catch (e) { toast(e.message, true); }
 };
 $("#sim-default").onclick = async () => {
-  if (!confirm("Go back to the built-in simulated layout? Running simulated nodes restart.")) return;
-  try { await api("DELETE", "/api/sim"); await loadSim(); toast("Simulator reset to the built-in layout"); }
+  if (!confirm(t("Go back to the built-in simulated layout? Running simulated nodes restart."))) return;
+  try { await api("DELETE", "/api/sim"); await loadSim(); toast(t("Simulator reset to the built-in layout")); }
   catch (e) { toast(e.message, true); }
 };
 $("#sim-save").onclick = async () => {
   try {
     await api("PUT", "/api/sim", { layout: sim.layout });
     await loadSim();
-    toast("Saved. Simulated nodes restart with the new modules (rescan them on the Node I/O page).");
+    toast(t("Saved. Simulated nodes restart with the new modules (rescan them on the Node I/O page)."));
     if (node.scan && isSimAddress(node.address)) scanNode(node.address);
   } catch (e) { toast(e.message, true); }
 };
@@ -968,7 +978,7 @@ $("#sim-save").onclick = async () => {
 // ---- simulated fleet helper
 $("#btn-add-sim").onclick = async () => {
   const csv = [1, 2, 3, 4, 5].map(i => `SIM ${String(i).padStart(2, "0")}, simulate${i}, Simulation`).join("\n");
-  try { const r = await api("POST", "/api/nodes/import", { csv }); fleet = r.nodes; renderFleet(); toast("5 simulated nodes added"); }
+  try { const r = await api("POST", "/api/nodes/import", { csv }); fleet = r.nodes; renderFleet(); toast(t("5 simulated nodes added")); }
   catch (e) { toast(e.message, true); }
 };
 
