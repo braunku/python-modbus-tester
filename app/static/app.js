@@ -40,6 +40,7 @@ function showTab(name) {
 // NODE I/O
 // =====================================================================
 const node = { address: "", scan: null, timer: null, busy: false };
+const isSimAddress = a => /^simulate(?:[-:]?\d+)?$/i.test(String(a || "").trim());
 let fanModels = [];
 
 // ---- rack graphic: module images cut from the reference picture (all 908 px tall) ----
@@ -205,7 +206,7 @@ function renderScan(sc) {
     : sc.layout_match ? '<span class="badge ok">matches profile</span>' : '<span class="badge bad">differs from profile</span>';
   $("#scan-info").innerHTML = `
     <div class="info-bar">
-      <div><b>Coupler</b>${esc(c.part)} ${/^simulat/i.test(node.address) ? '<span class="badge sim">SIMULATED</span>' : ""}</div>
+      <div><b>Coupler</b>${esc(c.part)} ${isSimAddress(node.address) ? '<span class="badge sim">SIMULATED</span>' : ""}</div>
       <div><b>Firmware</b>${esc(c.firmware || "–")}</div>
       <div><b>Modules</b>${sc.modules.length}</div>
       <div><b>Analog in / out</b>${img.analog_in_words} / ${img.analog_out_words} words</div>
@@ -813,7 +814,7 @@ $("#sim-save").onclick = async () => {
     await api("PUT", "/api/sim", { layout: sim.layout });
     await loadSim();
     toast("Saved. Simulated nodes restart with the new modules (rescan them on the Node I/O page).");
-    if (node.scan && /^simulat/i.test(node.address)) scanNode(node.address);
+    if (node.scan && isSimAddress(node.address)) scanNode(node.address);
   } catch (e) { toast(e.message, true); }
 };
 

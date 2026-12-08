@@ -291,3 +291,12 @@ def test_simulator_layout_api():
         assert r["is_default"]
         scan = client.post("/api/node/scan", json={"address": "simulate"}).json()
         assert len(scan["modules"]) == 8
+
+
+def test_simulate_address_matching():
+    from app.modbus_tcp import is_simulated, simulated_index
+    for a in ("simulate", "SIMULATE", "simulate2", "simulate:3", "simulate-4", " simulate6 "):
+        assert is_simulated(a), a
+    for a in ("simulator:5020", "simulator", "simulated", "10.0.0.5", "simulate:abc"):
+        assert not is_simulated(a), a
+    assert simulated_index("simulate") == 0 and simulated_index("simulate:3") == 2

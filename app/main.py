@@ -550,7 +550,8 @@ def sim_preview(body: SimLayoutIn):
 def _restart_sim_nodes():
     from simulator.sim import reset_embedded
     reset_embedded()
-    for addr in [a for a in _scans if a.strip().lower().startswith("simulat")]:
+    from .modbus_tcp import is_simulated
+    for addr in [a for a in _scans if is_simulated(a)]:
         _scans.pop(addr, None)
 
 

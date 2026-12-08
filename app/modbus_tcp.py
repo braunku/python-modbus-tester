@@ -20,11 +20,14 @@ class ModbusExceptionResponse(ModbusError):
         super().__init__(f"Modbus exception {code} ({self.NAMES.get(code, 'unknown')}) on FC{function}")
 
 
-SIM_PREFIX = "simulat"
+import re
+
+# "simulate", "simulate2", "simulate:2", "simulate-2" - but NOT a host name such as "simulator:5020"
+SIM_ADDRESS = re.compile(r"^simulate(?:[-:]?\d+)?$", re.IGNORECASE)
 
 
 def is_simulated(address: str) -> bool:
-    return address.strip().lower().startswith(SIM_PREFIX)
+    return bool(SIM_ADDRESS.match(address.strip()))
 
 
 def simulated_index(address: str) -> int:

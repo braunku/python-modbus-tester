@@ -18,6 +18,8 @@ services:
     image: wago-node-tester:latest
     profiles: ["sim"]
     command: ["python", "-m", "simulator.sim", "--nodes", "5", "--base-port", "5020"]
+    healthcheck:
+      disable: true            # the image's check tests the web UI port, which the simulator doesn't serve
     depends_on: [tester]
 
 volumes:
