@@ -44,6 +44,11 @@ reports, part numbers shown for digital modules), and **PDF** downloads of the p
 
 *Node I/O page in dark mode showing a simulated node: node graphic with live LEDs, coupler status and module cards.*
 
+![Test runs page: fleet test with summary, per-node progress and punch list](docs/test-runs.png)
+
+*Test runs page after a fleet test on five simulated nodes: summary (including sensor faults), per-node progress and
+the punch list grouped by node, with PDF/CSV downloads.*
+
 ## Quick start
 
 ```bash
