@@ -420,6 +420,20 @@ def run_results(run_id: int):
     return storage.get_results(run_id)
 
 
+@app.get("/api/runs/{run_id}/cases")
+def run_cases(run_id: int):
+    """Test case results of a run (without traces) - for the burn-in matrix."""
+    return storage.get_cases(run_id)
+
+
+@app.get("/api/runs/{run_id}/cases/{case_id}")
+def run_case(run_id: int, case_id: int):
+    rows = storage.get_cases(run_id, with_trace=True, case_id=case_id)
+    if not rows:
+        raise HTTPException(404, "test case result not found")
+    return rows[0]
+
+
 @app.post("/api/runs/{run_id}/cancel")
 def run_cancel(run_id: int):
     runs.cancel(run_id)

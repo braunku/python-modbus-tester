@@ -115,6 +115,7 @@ Test steps per node (order and selection set by `steps` in the profile):
 | digital_outputs | Each DO is switched ON then OFF and read back. If feedback is configured, the DI must follow |
 | analog_outputs | Each AO is driven through `test_points_raw` and read back. If feedback is configured, the AI must be within tolerance |
 | fans | 750-652 init handshake; each fan answers on RTU (identification, max speed, temperatures recorded); motor status = OK, warnings flagged; for each speed in `speeds_pct`, the fan's AO is set and the rpm read over RTU must be within tolerance after `settle_s` |
+| test_cases | The profile's test cases (and burn-in cycles). See *Test cases, burn-in and fingerprints* below |
 | safe state | Always runs, including after errors or cancel: DOs off, AOs 0 (which also stops the fans) |
 
 **Safety:** a test run switches real outputs and starts fans. The UI asks for
@@ -148,6 +149,47 @@ CRC checks, retries). It moves bytes through the module's 48-byte process image 
 using the TR/TA transmit and RA/RR receive handshakes, plus IR/IA initialization. The module's
 register position in the image is worked out from the K-bus scan, so it can sit anywhere in the node.
 Serial settings (baud, parity, RS-485) are kept in the module and set with WAGO-I/O-CHECK.
+
+### Test cases, burn-in and fingerprints
+
+Besides the fixed steps, the profile can define **test cases**, which run in order as the `test_cases` step.
+Each case **sets** outputs, **holds** while recording every signal involved, and then checks its **pass criteria**:
+
+```yaml
+test_cases:
+  burn_in_cycles: 1            # repeat the whole list N times (burn-in)
+  sample_interval_s: 0.5
+  cases:
+    - name: "Pump on, fans 50 %"
+      set:
+        - {point: "DO 3.2", value: on}
+        - {point: "AO 7.2", value: 5V}           # or 12mA, 50%, raw; "fan:all" = 50% sets every fan's AO
+      hold_s: 10
+      settle_s: 4                                # 'always' checks start after 4 s
+      expect:
+        - {point: "DI 2.1", eq: on}
+        - {point: "fan:all", eq: 50%, tol: 10%}  # fan speed read over Modbus RTU (% of max speed or rpm)
+        - {point: "PT1 supply water", lt: 25}    # profile signal names work too
+        - {point: "Supply pressure", gt: 2.5, when: always}
+    - name: "Pump off, fans stopped"
+      set: [{point: "DO 3.2", value: off}, {point: "fan:all", value: 0%}]
+      hold_s: 8
+      expect: [{point: "DI 2.1", eq: off}, {point: "fan:all", eq: 0%, tol: 5%}]
+```
+
+- **Points:** `DO 3.1`, `DI 2.1`, `AI 4.1`, `AO 7.2` (module.channel), any signal or output name from the profile,
+  `fan:<name>` or `fan:all`.
+- **Checks:** `eq` (with `tol`), `lt`, `le`, `gt`, `ge`, `between: [a, b]`. Each is checked either at the end of the
+  hold (`when: end`, the default) or on **every sample** after `settle_s` (`when: always`).
+- **Burn-in:** `burn_in_cycles` repeats the list. `stop_on_failure` stops at the first failure, and
+  `pause_between_cycles_s` adds a pause between cycles.
+- **Fingerprint:** every case records its signals at `sample_interval_s`. The Test runs page shows a **burn-in
+  matrix** (case × cycle) per node. Click a cell to see what was set, each pass criterion with its measured value, and
+  the fingerprint: one small line chart per signal on a shared time axis, with dashed lines at the pass limits and a
+  hover readout.
+- **Reports:** failed criteria appear in the punch list. The PDFs have a *Test cases* section with the matrix and the
+  case details with fingerprints. The punch-list PDF includes cycle 1 of every case plus every failed cycle; the
+  full-results PDF includes every case run.
 
 ### Fans: speed by AO, monitoring over RTU
 

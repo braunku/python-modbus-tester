@@ -33,6 +33,13 @@ CREATE TABLE IF NOT EXISTS results (
     ts REAL
 );
 CREATE INDEX IF NOT EXISTS idx_results_run ON results(run_id);
+CREATE TABLE IF NOT EXISTS case_results (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER, node_id INTEGER, node_name TEXT, address TEXT,
+    cycle INTEGER, idx INTEGER, name TEXT, status TEXT,
+    detail TEXT, trace TEXT, ts REAL
+);
+CREATE INDEX IF NOT EXISTS idx_cases_run ON case_results(run_id);
 """
 
 
@@ -147,3 +154,27 @@ def get_results(run_id: int, only_problems=False):
 
 def mark_interrupted_runs():
     execute("UPDATE runs SET status='interrupted', finished=? WHERE status='running'", (time.time(),))
+
+
+# ---- test cases (burn-in) ---------------------------------------------------------
+
+def add_case(run_id, node, cycle, idx, name, status, detail: dict, trace: dict) -> int:
+    return execute("INSERT INTO case_results(run_id, node_id, node_name, address, cycle, idx, name, status,"
+                   " detail, trace, ts) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                   (run_id, node["id"], node["name"], node["address"], cycle, idx, name, status,
+                    json.dumps(detail), json.dumps(trace), time.time()))
+
+
+def get_cases(run_id: int, with_trace=False, case_id=None):
+    cols = "id, run_id, node_id, node_name, address, cycle, idx, name, status, detail, ts" + (", trace" if with_trace else "")
+    sql = f"SELECT {cols} FROM case_results WHERE run_id=?"
+    args = [run_id]
+    if case_id is not None:
+        sql += " AND id=?"
+        args.append(case_id)
+    rows = q(sql + " ORDER BY node_name COLLATE NOCASE, node_id, cycle, idx", args)
+    for r in rows:
+        r["detail"] = json.loads(r["detail"] or "{}")
+        if with_trace:
+            r["trace"] = json.loads(r["trace"] or "{}")
+    return rows

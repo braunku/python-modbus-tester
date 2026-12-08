@@ -84,17 +84,57 @@ class FanTest(BaseModel):
     tolerance_pct: float = 10              # % of max rpm
 
 
+Value = Union[bool, int, float, str]
+
+
+class CaseAction(BaseModel):
+    point: str                        # "DO 3.1", "AO 7.2", "fan:Fan 1", "fan:all", or a signal name
+    value: Value                      # on/off, 5V, 12mA, 50%, 1500rpm, raw number
+
+
+class CaseExpect(BaseModel):
+    point: str                        # "DI 2.1", "AI 4.1", "fan:all", "PT1 supply water", ...
+    eq: Optional[Value] = None        # equals (digital) / approximately equals (analog, with tol)
+    tol: Optional[Value] = None       # tolerance for eq (same unit; default: fans.tolerance_pct for fans)
+    lt: Optional[Value] = None
+    le: Optional[Value] = None
+    gt: Optional[Value] = None
+    ge: Optional[Value] = None
+    between: Optional[list[Value]] = None
+    when: Literal["end", "always"] = "end"   # check at the end of the hold, or every sample after settle_s
+
+
+class TestCase(BaseModel):
+    name: str
+    set: list[CaseAction] = []
+    hold_s: float = 5.0
+    settle_s: float = 0.0             # samples before this are not checked by when: always
+    expect: list[CaseExpect] = []
+    record: list[str] = []            # extra points to record in the fingerprint
+
+
+class TestCases(BaseModel):
+    enabled: bool = True
+    burn_in_cycles: int = Field(1, ge=1, le=10000)   # repeat the whole case list this many times
+    pause_between_cycles_s: float = 0.0
+    sample_interval_s: float = Field(0.5, ge=0.1)
+    record: list[str] = []            # points recorded in every case
+    stop_on_failure: bool = False     # stop the burn-in at the first failed case
+    cases: list[TestCase] = []
+
+
 class Profile(BaseModel):
     name: str = "Cooling node"
     expected_layout: list[str] = []        # e.g. ["DI8", "DO8", "750-461", ...]
     module_overrides: dict[str, dict] = {}
-    steps: list[str] = ["layout", "inputs", "digital_outputs", "analog_outputs", "fans"]
+    steps: list[str] = ["layout", "inputs", "digital_outputs", "analog_outputs", "fans", "test_cases"]
     analog_signals: list[AnalogSignal] = []
     digital_signals: list[DigitalSignal] = []
     digital_outputs: DoTest = DoTest()
     analog_outputs: AoTest = AoTest()
     fans: FanTest = FanTest()
     fan_models: dict[str, dict] = {}       # extra / overriding fan model definitions
+    test_cases: TestCases = TestCases()
     parallel_nodes: int = 10
     modbus_timeout_s: float = 2.0
 

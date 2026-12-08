@@ -35,6 +35,8 @@ class NodeTester:
         self.client = pool.get(node["address"])
         self.client.timeout = profile.modbus_timeout_s
         self.scan: wago.NodeScan | None = None
+        self._fan_ctx: dict | None = None
+        self.fan_ctx_error = ""
 
     # -- helpers ------------------------------------------------------------
     def rec(self, step, item, status, expected="", actual="", message=""):
@@ -305,6 +307,46 @@ class NodeTester:
                 else:
                     self.rec("analog_outputs", item, PASS, exp, "; ".join(seen) or "readback OK")
 
+    # -- test cases (profile-defined sequences, burn-in) ---------------------------
+    def step_test_cases(self):
+        from .testcases import CaseRunner
+        CaseRunner(self).run()
+
+    def fan_context(self) -> dict:
+        """fan name -> {dev, reader, max_rpm} for test cases (built once per node)."""
+        if self._fan_ctx is not None:
+            return self._fan_ctx
+        self._fan_ctx = {}
+        f = self.p.fans
+        serials = self.scan.serial_modules()
+        if len(serials) < f.serial_module:
+            self.fan_ctx_error = "no 750-652 serial module found"
+            return self._fan_ctx
+        try:
+            models = load_models(self.p.fan_models)
+            tr = transport_for(self.client, serials[f.serial_module - 1], f.byte_order)
+            master = RtuMaster(tr, timeout=f.rtu_timeout_s, retries=1)
+            tr.initialize()
+        except Exception as e:
+            self.fan_ctx_error = f"serial module: {e}"
+            return self._fan_ctx
+        for dev in f.devices:
+            model = models.get(dev.model or f.model)
+            if not model:
+                continue
+            reader = FanReader(master, model)
+            mx = None if f.max_rpm == "auto" else float(f.max_rpm)
+            if mx is None:
+                try:
+                    mx = reader.max_speed(dev.slave_id)
+                except RtuError:
+                    mx = None
+            if mx:
+                self._fan_ctx[dev.name] = {"dev": dev, "reader": reader, "max_rpm": float(mx)}
+            else:
+                self.fan_ctx_error = f"{dev.name}: max speed not readable (fan not responding?)"
+        return self._fan_ctx
+
     # -- fans -----------------------------------------------------------------
     def fan_aos(self) -> set:
         f = self.p.fans
@@ -475,6 +517,9 @@ class RunManager:
                 "fail": sum(p["fail"] for p in progress.values()),
                 "warn": sum(p["warn"] for p in progress.values()),
                 "sensor_faults": sum(p.get("sensor", 0) for p in progress.values()),
+                "cases_run": sum(p.get("cases", 0) for p in progress.values()),
+                "cases_failed": sum(p.get("cases_failed", 0) for p in progress.values()),
+                "burn_in_cycles": profile.test_cases.burn_in_cycles if "test_cases" in profile.steps else 0,
             }
             storage.finish_run(run_id, "cancelled" if cancel.is_set() else "finished", summary)
         finally:

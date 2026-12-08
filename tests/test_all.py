@@ -300,3 +300,56 @@ def test_simulate_address_matching():
     for a in ("simulator:5020", "simulator", "simulated", "10.0.0.5", "simulate:abc"):
         assert not is_simulated(a), a
     assert simulated_index("simulate") == 0 and simulated_index("simulate:3") == 2
+
+
+def test_test_cases_burn_in(sim_nodes):
+    text = load_profile_text()
+    p = parse_profile(text)
+    p.steps = ["test_cases"]
+    p.test_cases.burn_in_cycles = 2
+    p.test_cases.sample_interval_s = 0.25
+    p.test_cases.cases[0].hold_s = 9
+    p.test_cases.cases[1].hold_s = 9
+    nodes = [n for n in storage.list_nodes() if n["address"] in (sim_nodes[0], sim_nodes[2])]
+    assert len(nodes) == 2
+    rm = RunManager(ConnectionPool())
+    run_id = rm.start(nodes, p, text, "pytest", "burn-in")
+    deadline = time.time() + 180
+    while storage.get_run(run_id)["status"] == "running":
+        assert time.time() < deadline
+        time.sleep(0.5)
+    run = storage.get_run(run_id)
+    assert run["summary"]["cases_run"] == 8 and run["summary"]["burn_in_cycles"] == 2
+    cases = storage.get_cases(run_id)
+    good = [c for c in cases if c["address"] == sim_nodes[0]]
+    bad = [c for c in cases if c["address"] == sim_nodes[2]]
+    assert [c["status"] for c in good] == ["PASS"] * 4, [c["detail"] for c in good if c["status"] != "PASS"]
+    # node 3 has a silent fan 2: its speed checks fail, everything else is evaluated
+    assert all(c["status"] == "FAIL" for c in bad)
+    exp = bad[0]["detail"]["expectations"]
+    assert any(e["point"] == "Fan 2" and e["status"] == "FAIL" and "no reading" in e["actual"] for e in exp)
+    assert any(e["point"] == "Fan 1" and e["status"] == "PASS" for e in exp)
+    one = storage.get_cases(run_id, with_trace=True, case_id=good[0]["id"])[0]
+    tr = one["trace"]
+    assert len(tr["t"]) >= 20 and tr["t"][-1] >= 9
+    labels = [s["label"] for s in tr["series"]]
+    assert "Fan 1" in labels and any(l.startswith("PT1 supply water") for l in labels)
+    fan1 = next(s for s in tr["series"] if s["label"] == "Fan 1")
+    assert fan1["values"][-1] > 1300 and fan1["refs"] == [1500.0]
+    di = next(s for s in tr["series"] if s["label"] == "DI 2.1")
+    assert di["digital"] and di["values"][-1] == 1
+    problems = storage.get_results(run_id, only_problems=True)
+    assert problems and all(r["step"] == "test cases" for r in problems)
+    from app import pdf_report
+    short = pdf_report.build(run, problems, full=False)
+    full = pdf_report.build(run, storage.get_results(run_id), full=True)
+    assert short.startswith(b"%PDF") and len(full) > len(short)
+
+
+def test_value_parsing():
+    from app.testcases import parse_value, CaseError
+    assert parse_value("5V") == (5.0, "v") and parse_value("50 %") == (50.0, "%")
+    assert parse_value("on") == (True, "") and parse_value(False) == (False, "")
+    assert parse_value("1500rpm") == (1500.0, "rpm") and parse_value(12) == (12.0, "")
+    with pytest.raises(CaseError):
+        parse_value("fast")

@@ -589,6 +589,9 @@ function renderRun(r) {
   const fails = running ? prog.reduce((a, p) => a + p.fail, 0) : s.fail;
   const warns = running ? prog.reduce((a, p) => a + p.warn, 0) : s.warn;
   const sensors = running ? prog.reduce((a, p) => a + (p.sensor || 0), 0) : s.sensor_faults;
+  const casesRun = running ? prog.reduce((a, p) => a + (p.cases || 0), 0) : (s.cases_run || 0);
+  const casesFailed = running ? prog.reduce((a, p) => a + (p.cases_failed || 0), 0) : (s.cases_failed || 0);
+  loadCases(r.id, casesRun, running);
   const done = prog.filter(p => ["done", "error", "cancelled"].includes(p.state)).length;
   const nodesFailed = running ? prog.filter(p => p.fail || p.state === "error").length : s.nodes_failed;
 
@@ -631,11 +634,155 @@ function renderRun(r) {
       <div class="${fails ? "bad" : "good"}"><span class="muted">Failures</span><b>${fails ?? "–"}</b></div>
       <div class="${warns ? "warn" : ""}"><span class="muted">Warnings</span><b>${warns ?? "–"}</b></div>
       <div class="${sensors ? "bad" : "good"}" title="Broken wire / short circuit on assigned analog inputs"><span class="muted">Sensor faults</span><b>${sensors ?? "–"}</b></div>
+      ${casesRun ? `<div class="${casesFailed ? "bad" : "good"}" title="Profile test cases${s.burn_in_cycles > 1 ? `, burn-in ${s.burn_in_cycles} cycles` : ""}"><span class="muted">Test cases passed</span><b>${casesRun - casesFailed}/${casesRun}</b></div>` : ""}
     </div>
     ${progressTable}
     <h3>Punch list</h3>${punch}</div>`;
   const cb = $("#btn-cancel-run");
   if (cb) cb.onclick = async () => { if (confirm("Cancel this run? Nodes will be put in safe state.")) await api("POST", `/api/runs/${r.id}/cancel`); };
+}
+
+// =====================================================================
+// TEST CASES: burn-in matrix, case detail, fingerprint
+// =====================================================================
+const casesView = { runId: null, count: -1, rows: [], open: {} };
+
+async function loadCases(runId, count, running) {
+  if (casesView.runId !== runId) { casesView.runId = runId; casesView.count = -1; casesView.open = {}; $("#run-cases").innerHTML = ""; }
+  if (count === casesView.count && !(running && count === 0)) return;
+  casesView.count = count;
+  if (!count) { $("#run-cases").innerHTML = ""; return; }
+  try { casesView.rows = await api("GET", `/api/runs/${runId}/cases`); } catch (e) { return; }
+  renderCases();
+}
+
+function renderCases() {
+  const rows = casesView.rows;
+  const byNode = new Map();
+  rows.forEach(c => { if (!byNode.has(c.node_id)) byNode.set(c.node_id, []); byNode.get(c.node_id).push(c); });
+  const cycles = Math.max(1, ...rows.map(c => c.cycle));
+  let html = `<div class="panel"><h3>Test cases ${cycles > 1 ? `<small class="muted">burn-in · ${cycles} cycles</small>` : ""}</h3>`;
+  for (const [nodeId, list] of byNode) {
+    const names = [...new Map(list.map(c => [c.idx, c.name])).entries()].sort((a, b) => a[0] - b[0]);
+    const passed = list.filter(c => c.status === "PASS").length;
+    html += `<div class="case-node"><div class="case-node-head"><b>${esc(list[0].node_name)}</b>
+      <span class="muted">${esc(list[0].address)}</span>
+      <span class="badge ${passed === list.length ? "ok" : "bad"}">${passed === list.length ? "✓" : "✗"} ${passed}/${list.length} passed</span></div>
+      <div class="matrix-wrap"><table class="matrix"><thead><tr><th>Case</th>${cycles > 1
+        ? Array.from({ length: cycles }, (_, i) => `<th title="Cycle ${i + 1}">${i + 1}</th>`).join("") : "<th>Result</th>"}
+        ${cycles > 1 ? "<th>Pass rate</th>" : ""}</tr></thead><tbody>`;
+    for (const [idx, name] of names) {
+      const cells = Array.from({ length: cycles }, (_, i) => list.find(c => c.idx === idx && c.cycle === i + 1));
+      const done = cells.filter(Boolean);
+      const ok = done.filter(c => c.status === "PASS").length;
+      html += `<tr><td class="case-name">#${idx} ${esc(name)}</td>${cells.map(c => !c ? `<td class="cell"></td>` :
+        `<td class="cell"><button class="cellbtn ${c.status}" data-case="${c.id}" data-node="${nodeId}" title="Cycle ${c.cycle}: ${c.status}">${
+          c.status === "PASS" ? "✓" : "✗"}${cycles > 1 ? "" : " " + c.status}</button></td>`).join("")}
+        ${cycles > 1 ? `<td class="muted">${ok}/${done.length}</td>` : ""}</tr>`;
+    }
+    html += `</tbody></table></div><div class="case-detail" id="case-detail-${nodeId}"></div></div>`;
+  }
+  $("#run-cases").innerHTML = html + "</div>";
+  $$("#run-cases .cellbtn").forEach(b => b.onclick = () => openCase(+b.dataset.node, +b.dataset.case));
+  // open a case automatically only where something failed (keeps a 50-node page short); click any cell to open
+  for (const [nodeId, list] of byNode) {
+    const pick = casesView.open[nodeId] || (list.find(c => c.status === "FAIL") || {}).id;
+    if (pick) openCase(nodeId, pick);
+  }
+}
+
+async function openCase(nodeId, caseId) {
+  casesView.open[nodeId] = caseId;
+  $$(`#run-cases .cellbtn[data-node="${nodeId}"]`).forEach(b => b.classList.toggle("sel", +b.dataset.case === caseId));
+  const box = document.getElementById(`case-detail-${nodeId}`);
+  if (!box) return;
+  try {
+    const c = await api("GET", `/api/runs/${casesView.runId}/cases/${caseId}`);
+    const d = c.detail;
+    box.innerHTML = `<div class="case-card">
+      <div class="case-title"><span class="badge ${c.status === "PASS" ? "ok" : "bad"}">${c.status === "PASS" ? "✓ PASS" : "✗ FAIL"}</span>
+        <b>#${c.idx} ${esc(c.name)}</b><span class="muted">cycle ${c.cycle} · hold ${d.hold_s} s${d.settle_s ? ` · settle ${d.settle_s} s` : ""}</span></div>
+      ${d.error ? `<div class="warnings" style="list-style:none;padding-left:14px">${esc(d.error)}</div>` : ""}
+      <div class="case-cols">
+        <div><div class="case-sub">Set</div>${(d.actions || []).map(a => `<div class="case-act">${esc(a)}</div>`).join("") || '<div class="muted">–</div>'}</div>
+        <div style="flex:2"><div class="case-sub">Pass criteria</div>
+          <table class="io"><tr><th>Point</th><th>Expected</th><th>Measured</th><th></th></tr>
+          ${(d.expectations || []).map(e => `<tr><td>${esc(e.point)}</td><td>${esc(e.expected)} <span class="muted">(${esc(e.when)})</span></td>
+            <td>${esc(e.actual)}</td><td class="${e.status}">${e.status === "PASS" ? "✓ PASS" : "✗ FAIL"}</td></tr>`).join("") || '<tr><td class="muted">no expectations</td></tr>'}</table></div>
+      </div>
+      <div class="case-sub" style="margin-top:10px">Fingerprint <span class="muted" style="font-weight:400">· hover for values · dashed = pass limit</span></div>
+      <div class="fp" id="fp-${nodeId}"></div></div>`;
+    drawFingerprint(document.getElementById(`fp-${nodeId}`), c.trace, d.settle_s);
+  } catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
+}
+
+// Small multiples: one row per signal, each on its own scale, sharing the time axis (never a dual axis).
+function drawFingerprint(el, trace, settle) {
+  const t = trace.t || [], series = trace.series || [];
+  if (!t.length || !series.length) { el.innerHTML = '<div class="muted">No samples recorded.</div>'; return; }
+  const W = Math.max(520, el.clientWidth || 900), LBL = 210, VAL = 120, X0 = LBL, X1 = W - VAL;
+  const rowH = s => s.digital ? 30 : 48, GAP = 8, AX = 26;
+  const tMax = Math.max(t[t.length - 1], 0.001);
+  const x = tt => X0 + (tt / tMax) * (X1 - X0);
+  let y0 = 4, svg = "";
+  const rows = [];
+  for (const s of series) {
+    const h = rowH(s), vals = s.values.filter(v => v != null);
+    let lo = Math.min(...vals, ...(s.refs || [])), hi = Math.max(...vals, ...(s.refs || []));
+    if (s.digital) { lo = 0; hi = 1; }
+    if (!isFinite(lo)) { lo = 0; hi = 1; }
+    if (hi - lo < 1e-9) { hi += 0.5; lo -= 0.5; }
+    const pad = s.digital ? 0.12 : 0.12 * (hi - lo);
+    lo -= pad; hi += pad;
+    const y = v => y0 + h - ((v - lo) / (hi - lo)) * h;
+    rows.push({ s, y, y0, h });
+    const last = [...s.values].reverse().find(v => v != null);
+    const fmtv = v => v == null ? "–" : s.digital ? (v ? "ON" : "OFF") : (Math.abs(v) >= 100 ? v.toFixed(0) : (+v.toFixed(2)).toString());
+    svg += `<text x="0" y="${y0 + h / 2 + 4}" class="fp-label">${esc(s.label)}</text>`;
+    if (!s.digital && s.unit) svg += `<text x="0" y="${y0 + h / 2 + 18}" class="fp-unit">${esc(s.unit)}</text>`;
+    svg += `<line x1="${X0}" x2="${X1}" y1="${y0 + h}" y2="${y0 + h}" class="fp-grid"/>`;
+    for (const r of s.refs || []) svg += `<line x1="${X0}" x2="${X1}" y1="${y(r)}" y2="${y(r)}" class="fp-ref"/><text x="${X1 + 4}" y="${y(r) + 4}" class="fp-unit">${fmtv(r)}</text>`;
+    let d = "", prev = null;
+    s.values.forEach((v, i) => {
+      if (v == null) { prev = null; return; }
+      const px = x(t[i]), py = y(v);
+      if (prev == null) d += `M${px.toFixed(1)},${py.toFixed(1)}`;
+      else d += s.digital ? `H${px.toFixed(1)}V${py.toFixed(1)}` : `L${px.toFixed(1)},${py.toFixed(1)}`;
+      prev = v;
+    });
+    svg += `<path d="${d}" class="fp-line"/>`;
+    if (!s.digital) svg += `<text x="${W - 4}" y="${y0 + h / 2 + 4}" class="fp-end" text-anchor="end">${fmtv(last)}</text>
+      <text x="${W - 4}" y="${y0 + h / 2 + 18}" class="fp-unit" text-anchor="end">${fmtv(Math.min(...vals))}…${fmtv(Math.max(...vals))}</text>`;
+    else svg += `<text x="${W - 4}" y="${y0 + h / 2 + 4}" class="fp-end" text-anchor="end">${fmtv(last)}</text>`;
+    y0 += h + GAP;
+  }
+  const H = y0 + AX;
+  // shared time axis
+  const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find(s => tMax / s <= 8) || 600;
+  let ax = `<line x1="${X0}" x2="${X1}" y1="${y0}" y2="${y0}" class="fp-axis"/>`;
+  for (let tt = 0; tt <= tMax + 1e-9; tt += step) ax += `<line x1="${x(tt)}" x2="${x(tt)}" y1="${y0}" y2="${y0 + 4}" class="fp-axis"/><text x="${x(tt)}" y="${y0 + 16}" class="fp-unit" text-anchor="middle">${+tt.toFixed(1)} s</text>`;
+  if (settle) ax += `<line x1="${x(settle)}" x2="${x(settle)}" y1="0" y2="${y0}" class="fp-settle"/><text x="${x(settle) + 3}" y="10" class="fp-unit">settle</text>`;
+  el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Signal fingerprint">${svg}${ax}
+    <line class="fp-cross" x1="0" x2="0" y1="0" y2="${y0}" visibility="hidden"/><g class="fp-dots"></g>
+    <rect x="${X0}" y="0" width="${X1 - X0}" height="${y0}" fill="transparent" class="fp-hit"/></svg><div class="fp-tip" hidden></div>`;
+  const svgEl = el.querySelector("svg"), cross = el.querySelector(".fp-cross"), dots = el.querySelector(".fp-dots"), tip = el.querySelector(".fp-tip");
+  const hit = el.querySelector(".fp-hit");
+  hit.addEventListener("mousemove", ev => {
+    const r = svgEl.getBoundingClientRect(), mx = (ev.clientX - r.left) * (W / r.width);
+    const tt = (mx - X0) / (X1 - X0) * tMax;
+    let i = 0; for (let k = 1; k < t.length; k++) if (Math.abs(t[k] - tt) < Math.abs(t[i] - tt)) i = k;
+    const px = x(t[i]);
+    cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("visibility", "visible");
+    dots.innerHTML = rows.map(({ s, y }) => s.values[i] == null ? "" : `<circle cx="${px}" cy="${y(s.values[i])}" r="4" class="fp-dot"/>`).join("");
+    tip.hidden = false;
+    tip.innerHTML = `<b>${t[i]} s</b>` + rows.map(({ s }) => {
+      const v = s.values[i];
+      return `<div><span class="muted">${esc(s.label)}</span> ${v == null ? "–" : s.digital ? (v ? "ON" : "OFF") : (+v.toFixed(2)) + " " + esc(s.unit || "")}</div>`;
+    }).join("");
+    const left = px / W * r.width;
+    tip.style.left = Math.min(left + 14, r.width - 240) + "px";
+  });
+  hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); dots.innerHTML = ""; tip.hidden = true; });
 }
 
 // =====================================================================

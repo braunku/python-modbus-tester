@@ -26,7 +26,7 @@ module_overrides:
   "750-652": {in_words: 24, out_words: 24}   # 48 byte process image (default)
 
 # Order of the test sequence. Remove a step to skip it.
-steps: [layout, inputs, digital_outputs, analog_outputs, fans]
+steps: [layout, inputs, digital_outputs, analog_outputs, fans, test_cases]
 
 # Nodes tested at the same time, and Modbus TCP timeout.
 parallel_nodes: 10
@@ -92,6 +92,50 @@ fans:
   stagger: false              # true: fan n runs at a different speed than fan n+1
   settle_s: 15
   tolerance_pct: 10           # allowed deviation, % of max rpm
+
+# ---------------------------------------------------------------------------
+# Test cases: run in order after the standard steps. Each case sets outputs,
+# holds while recording every involved signal (the "fingerprint"), then checks
+# the expectations. burn_in_cycles repeats the whole list.
+#
+# Points:  "DO 3.1"  "DI 2.1"  "AI 4.1"  "AO 7.2"   (module.channel)
+#          a signal name from this profile ("PT1 supply water", "Valve open", ...)
+#          "fan:Fan 1" / "fan:all"   (speed read over Modbus RTU; setting a fan writes its AO)
+# Values:  on / off, 5V, 12mA, 50%, 1500rpm, 23.5 (engineering units), raw numbers
+# Checks:  eq (+ tol), lt, le, gt, ge, between: [a, b]
+#          when: end (default, last sample) | always (every sample after settle_s)
+# ---------------------------------------------------------------------------
+test_cases:
+  enabled: true
+  burn_in_cycles: 1             # e.g. 20 for a burn-in run
+  pause_between_cycles_s: 0
+  sample_interval_s: 0.5        # fingerprint sample rate
+  stop_on_failure: false
+  record: []                    # points recorded in every case, e.g. ["PT1 supply water"]
+  cases:
+    - name: "Pump on, fans 50 %"
+      set:
+        - {point: "DO 3.2", value: on}        # pump enable
+        - {point: "AO 7.2", value: 5V}        # Fan 1 speed command
+        - {point: "AO 7.3", value: 5V}        # Fan 2
+        - {point: "AO 7.4", value: 5V}        # Fan 3
+      hold_s: 10
+      expect:
+        - {point: "DI 2.1", eq: on}            # pump running feedback
+        - {point: "fan:all", eq: 50%, tol: 10%}
+        - {point: "PT1 supply water", lt: 25}
+        - {point: "Supply pressure", gt: 2.5, when: always}
+      settle_s: 4                              # 'always' checks start after 4 s
+      record: ["PT2 return water"]
+    - name: "Pump off, fans stopped"
+      set:
+        - {point: "DO 3.2", value: off}
+        - {point: "fan:all", value: 0%}        # same as setting each fan's AO to 0 V
+      hold_s: 8
+      expect:
+        - {point: "DI 2.1", eq: off}
+        - {point: "fan:all", eq: 0%, tol: 5%}
+        - {point: "Supply pressure", lt: 2.5}
 
 # Extra fan models (other makes), or overrides of the built-in ones.
 # Same format as config/fan_models.yaml. Example:

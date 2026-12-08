@@ -192,6 +192,8 @@ class Node:
         self.serial = {m.position: SerialModule(fans, m.in_words * 2) for m in self.modules if m.code == 652}
         self.t0 = time.monotonic()
         self.last = self.t0
+        self.cooling = 0.0      # degC pulled down by the fans (first-order lag)
+        self.pump = 0.0         # 0..1 pressure build-up while the pump output is on
 
     # -- helpers for the image ---------------------------------------------
     def _set_bit(self, base, idx, val):
@@ -223,6 +225,12 @@ class Node:
                 f.command = max(0, min(32767, self.out[ao.out_word_offset + ch - 1])) / 32767
             f.tick(dt)
         a_in = self.img["analog_in_words"]
+        # simple plant model: fans cool the water/air, the pump (first DO module ch2) builds pressure
+        fan_frac = (sum(f.rpm for f in self.fans.values()) / (3 * Fan.MAX_RPM)) if self.fans else 0.0
+        self.cooling += (4.0 * fan_frac - self.cooling) * min(1.0, dt / 4.0)
+        dom = next((m for m in self.modules if m.out_bits >= 2), None)
+        pump_on = self._do(dom.do_offset + 1) if dom else False
+        self.pump += ((1.0 if pump_on else 0.0) - self.pump) * min(1.0, dt / 1.5)
         temp_n = 0
         for m in self.modules:
             if m.kind == "AI":
@@ -231,12 +239,12 @@ class Node:
                     fault = (m.position, ch + 1)
                     if temperature:
                         temp_n += 1
-                        temp = 21.5 + temp_n * 2.0 + 0.3 * math.sin(t / 7 + temp_n)
+                        temp = 21.5 + temp_n * 2.0 + 0.3 * math.sin(t / 7 + temp_n) - self.cooling
                         raw = int(temp * 10) & 0xFFFF
                         if self.faults.get("open_rtd") == fault and m.diag == "rtd":
                             raw = 8500            # WAGO RTD: open sensor -> limited to 850.0 degC
                     else:
-                        frac = 0.32 - 0.04 * ch + 0.005 * math.sin(t / 3 + ch)
+                        frac = 0.20 + 0.15 * self.pump - 0.04 * ch + 0.005 * math.sin(t / 3 + ch)
                         raw = int(frac * 32767)
                         if m.diag == "lowbits_4_20":
                             raw &= ~0x7           # lower 3 bits carry status on WAGO 4-20 mA modules
