@@ -241,8 +241,8 @@ I could not open the 750-362 manual itself, so check these on site:
    (0x1022/0x1023) don't match the module list, the scan works out the 652 size from the difference.
    It accepts the result only when inputs and outputs agree on an 8, 24 or 48 byte setting, and shows
    it as a note (not a warning). An 8-byte 652 is detected so the other addresses are right, but RS-485
-   through the tester needs 24 or 48 bytes. To fix the size by hand instead, set
-   `module_overrides: {"750-652": {in_words: N, out_words: N}}`; that turns detection off.
+   through the tester needs 24 or 48 bytes. The coupler's numbers win over a size in
+   `module_overrides`; if the two disagree, the note says so and tells you what to change.
 3. **0x1022/0x1023 units.** Some firmware reports bits and some reports words. Both are
    accepted, and any other value raises a layout warning.
 4. **Fans.** The fan AO assignments in the default profile (AO 7.2–7.4) are examples; set the real ones.

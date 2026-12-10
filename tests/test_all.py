@@ -402,7 +402,7 @@ def test_fit_652_size_from_coupler_image():
     assert wago.fit_652_size(mods, 20 * 16, 8 * 16) == 4                 # 8 byte setting
     assert wago.fit_652_size(mods, 448, 272) is None                     # in/out disagree
     assert wago.fit_652_size(mods, 30 * 16, 18 * 16) is None             # 14 words: not a 652 size
-    assert wago.fit_652_size(mods, 448, 256, {"750-652": {"in_words": 24, "out_words": 24}}) is None
+    assert wago.fit_652_size(mods, 448, 256, {"750-652": {"in_words": 24, "out_words": 24}}) == 12
     no_serial = [decode_module(1, 461)]
     assert wago.fit_652_size(no_serial, 448, 256) is None
 
@@ -444,3 +444,18 @@ def test_8_byte_652_detected_but_rtu_refused():
     assert sc.warnings == [] and "8 bytes" in sc.notes[0]
     with pytest.raises(RtuError):
         transport_for(c, sc.serial_modules()[0])
+
+
+def test_scan_corrects_652_size_set_in_profile():
+    # Profile says 48 bytes (old default profile), module is really set to 24 bytes
+    addr = _start_sim_node(sim.Node(0, serial_bytes=24))
+    c = _client(addr)
+    sc = wago.scan(c, addr, {"750-652": {"in_words": 24, "out_words": 24}})
+    assert sc.warnings == []
+    assert "module_overrides" in sc.notes[0] and "24 byte" in sc.notes[0]
+    assert sc.serial_modules()[0].in_words == 12
+
+
+def test_default_profile_has_no_652_override():
+    p = parse_profile(load_profile_text())
+    assert "750-652" not in p.module_overrides

@@ -22,8 +22,10 @@ expected_layout:
 
 # Sizes for complex modules that are not in the built-in catalog, or that are
 # configured differently from factory default. in_words/out_words = registers.
-module_overrides:
-  "750-652": {in_words: 24, out_words: 24}   # 48 byte process image (default)
+# Module sizes that differ from the catalog. The 750-652 process image size (8/24/48 bytes)
+# is detected from the coupler automatically, so it doesn't need to be listed here.
+module_overrides: {}
+#   "750-466": {diag: lowbits_4_20}
 
 # Order of the test sequence. Remove a step to skip it.
 steps: [layout, inputs, digital_outputs, analog_outputs, fans, test_cases]

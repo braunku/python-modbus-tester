@@ -76,13 +76,10 @@ def fit_652_size(modules: list[Module], ai_raw: int, ao_raw: int,
                  overrides: Optional[dict] = None) -> Optional[int]:
     """Words per 750-652 that make the module list match the coupler's analog image sizes.
 
-    Only the 750-652s whose size is not set in module_overrides are adjusted. The answer is
-    accepted only if inputs and outputs give the same size and it is a real 652 setting.
-    Returns None if there is no such size (or nothing to adjust).
+    The coupler's sizes are what the hardware really uses, so this also corrects a 652 size set
+    in module_overrides. The answer is accepted only if inputs and outputs give the same size
+    and it is a real 652 setting. Returns None if there is no such size.
     """
-    ov = overrides or {}
-    if any(k in (ov.get("750-652") or ov.get("652") or {}) for k in ("in_words", "out_words")):
-        return None
     serial = [m for m in modules if m.code == 652]
     if not serial or any(m.kind == KIND_UNKNOWN for m in modules):
         return None
@@ -156,8 +153,15 @@ def scan(client: ModbusTcpClient, address: str, overrides: Optional[dict] = None
                     m.description = f"Serial interface RS-232/RS-485 ({per * 2} byte PI, auto-detected)"
                 image = build_process_image(modules)
                 where = ", ".join(f"#{m.position}" for m in serial)
-                note = (f"750-652 {where}: process image size auto-detected as {per * 2} bytes from the "
-                        f"coupler's image size (catalog default {old * 2} bytes).")
+                ov = (overrides or {}).get("750-652") or (overrides or {}).get("652") or {}
+                if "in_words" in ov or "out_words" in ov:
+                    note = (f"750-652 {where}: the coupler's image size shows a {per * 2} byte process image, "
+                            f"but module_overrides in the profile says {old * 2} bytes. Using {per * 2} bytes; "
+                            f"change module_overrides to {{\"750-652\": {{in_words: {per}, out_words: {per}}}}} "
+                            f"or remove it.")
+                else:
+                    note = (f"750-652 {where}: process image size auto-detected as {per * 2} bytes from the "
+                            f"coupler's image size (catalog default {old * 2} bytes).")
                 if per * 2 < 24:
                     note += " RS-485 fan reading needs the 24 or 48 byte setting (WAGO-I/O-CHECK)."
                 notes.append(note)
