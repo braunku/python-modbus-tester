@@ -22,9 +22,10 @@ DEFAULTS = {
     # master command (rpm_at_10v None = the master speed is entered in volts)
     # fan_ids: Modbus IDs of the three fans on every node, read one after another.
     # tol_ok_pct / tol_warn_pct: |actual - setpoint| in % of the fan's max. speed for green / yellow.
-    "group": {"enabled": True, "refresh_s": 3, "rpm_at_0v": 0, "rpm_at_10v": None,
+    "group": {"enabled": True, "refresh_s": 10, "rpm_at_0v": 0, "rpm_at_10v": None,
               "fan_ids": [11, 12, 13], "tol_ok_pct": 5, "tol_warn_pct": 15,
-              "fan_hold_s": 90},   # keep showing the last good fan reading this long when reads fail
+              "fan_hold_s": 300,   # keep showing the last good fan reading this long when reads fail
+              "fan_delay_s": 3},   # pause between the three fan reads on one node
     # Digital modules only report "n inputs / n outputs" - which part number to show for them.
     "digital_parts": {
         "DI2": "750-400", "DI4": "750-402", "DI8": "750-430", "DI16": "750-1405",
@@ -62,7 +63,7 @@ def save(values: dict) -> dict:
 def clean_group(g: dict) -> dict:
     """Validate the Group page settings. Raises ValueError with a readable message."""
     try:
-        refresh = float(3 if g.get("refresh_s") in (None, "") else g["refresh_s"])
+        refresh = float(10 if g.get("refresh_s") in (None, "") else g["refresh_s"])
         r0 = float(0 if g.get("rpm_at_0v") in (None, "") else g["rpm_at_0v"])
         r10 = g.get("rpm_at_10v")
         r10 = None if r10 in (None, "") else float(r10)
@@ -70,8 +71,9 @@ def clean_group(g: dict) -> dict:
         raise ValueError("Group settings: refresh and rpm values must be numbers")
     if not 1 <= refresh <= 60:
         raise ValueError("Group settings: refresh rate must be 1 … 60 s")
-    if r0 < 0 or (r10 is not None and r10 <= r0):
-        raise ValueError("Group settings: rpm at 10 V must be higher than rpm at 0 V (and not negative)")
+    # rpm may rise or fall with the voltage (e.g. 0 V = 1325 rpm, 10 V = 0 rpm), but not be flat
+    if r0 < 0 or (r10 is not None and (r10 < 0 or r10 == r0)):
+        raise ValueError("Group settings: rpm at 0 V and at 10 V must differ and not be negative")
     ids = g.get("fan_ids", DEFAULTS["group"]["fan_ids"])
     try:
         ids = [int(i) for i in ids]
@@ -87,14 +89,17 @@ def clean_group(g: dict) -> dict:
     if not 0 < ok < warn <= 100:
         raise ValueError("Group settings: tolerances must be 0 < green < yellow ≤ 100 %")
     try:
-        hold = float(g.get("fan_hold_s", 90))
+        hold = float(g.get("fan_hold_s", 300))
+        delay = float(g.get("fan_delay_s", 3))
     except (TypeError, ValueError):
         raise ValueError("Group settings: keep-last-reading time must be a number")
     if not 0 <= hold <= 3600:
         raise ValueError("Group settings: keep the last fan reading 0 … 3600 s")
+    if not 0 <= delay <= 30:
+        raise ValueError("Group settings: delay between fans 0 … 30 s")
     return {"enabled": bool(g.get("enabled", True)), "refresh_s": refresh,
             "rpm_at_0v": r0, "rpm_at_10v": r10, "fan_ids": ids, "tol_ok_pct": ok, "tol_warn_pct": warn,
-            "fan_hold_s": hold}
+            "fan_hold_s": hold, "fan_delay_s": delay}
 
 
 def set_group_master(volts: float) -> dict:

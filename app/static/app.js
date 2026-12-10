@@ -834,8 +834,8 @@ $("#profile-text").addEventListener("keydown", e => {
 // =====================================================================
 // SETUP / THEME / BRANDING
 // =====================================================================
-let settings = { digital_parts: {}, group: { enabled: true, refresh_s: 3, rpm_at_0v: 0, rpm_at_10v: null,
-  fan_ids: [11, 12, 13], tol_ok_pct: 5, tol_warn_pct: 15, fan_hold_s: 90 } };
+let settings = { digital_parts: {}, group: { enabled: true, refresh_s: 10, rpm_at_0v: 0, rpm_at_10v: null,
+  fan_ids: [11, 12, 13], tol_ok_pct: 5, tol_warn_pct: 15, fan_hold_s: 300, fan_delay_s: 3 } };
 const PART_KEYS = ["DI2", "DI4", "DI8", "DI16", "DO2", "DO4", "DO8", "DO16"];
 
 async function loadSettings() {
@@ -870,7 +870,7 @@ function renderSetup() {
   $$("input[name=theme]").forEach(r => r.checked = r.value === currentTheme());
   const g = settings.group || {};
   $("#set-grp-enabled").checked = g.enabled !== false;
-  const sel = $("#set-grp-refresh"), rv = String(+(g.refresh_s || 3));
+  const sel = $("#set-grp-refresh"), rv = String(+(g.refresh_s || 10));
   if (![...sel.options].some(o => o.value === rv)) sel.add(new Option(rv + " s", rv));
   sel.value = rv;
   $("#set-grp-r0").value = g.rpm_at_0v ?? 0;
@@ -878,7 +878,8 @@ function renderSetup() {
   (g.fan_ids || [11, 12, 13]).forEach((id, i) => $("#set-grp-id" + (i + 1)).value = id);
   $("#set-grp-tok").value = g.tol_ok_pct ?? 5;
   $("#set-grp-twarn").value = g.tol_warn_pct ?? 15;
-  $("#set-grp-hold").value = g.fan_hold_s ?? 90;
+  $("#set-grp-hold").value = g.fan_hold_s ?? 300;
+  $("#set-grp-delay").value = g.fan_delay_s ?? 3;
 }
 $("#logo-file").onchange = e => {
   const f = e.target.files[0];
@@ -905,7 +906,7 @@ $("#btn-save-setup").onclick = async () => {
                     rpm_at_0v: +($("#set-grp-r0").value || 0), rpm_at_10v: r10 === "" ? null : +r10,
                     fan_ids: [1, 2, 3].map(i => +$("#set-grp-id" + i).value),
                     tol_ok_pct: +$("#set-grp-tok").value, tol_warn_pct: +$("#set-grp-twarn").value,
-                    fan_hold_s: +($("#set-grp-hold").value || 0) };
+                    fan_hold_s: +($("#set-grp-hold").value || 0), fan_delay_s: +($("#set-grp-delay").value || 0) };
     await api("PUT", "/api/settings", { site_name: $("#set-site").value, digital_parts, group });
     await loadSettings(); renderSetup();
     if (node.scan) $("#rack").innerHTML = rackHtml(node.scan), renderScan(node.scan);
@@ -1016,16 +1017,33 @@ const fmtV = v => v == null ? "–" : (+v).toFixed(1);
 // master command scaling (Setup page): rpm <-> 0-10 V on a straight line; null rpm_at_10v = volts
 function grpScale() {
   const g = (grp.data && grp.data.settings) || settings.group || {};
-  return g.rpm_at_10v ? { r0: +g.rpm_at_0v || 0, r10: +g.rpm_at_10v } : null;
+  if (g.rpm_at_10v == null || g.rpm_at_10v === "" || +g.rpm_at_10v === (+g.rpm_at_0v || 0)) return null;
+  const r0 = +g.rpm_at_0v || 0, r10 = +g.rpm_at_10v;          // r10 may be below r0 (inverted)
+  return { r0, r10, lo: Math.min(r0, r10), hi: Math.max(r0, r10) };
 }
 const voltsToRpm = (v, sc) => sc.r0 + (sc.r10 - sc.r0) * v / 10;
 const rpmToVolts = (r, sc) => (r - sc.r0) / (sc.r10 - sc.r0) * 10;
 
+// "seconds since last read" counters: server-side age at answer time + time since the answer
+// (independent of the browser's clock)
+function grpAge(tRead) {
+  if (tRead == null || !grp.data) return null;
+  return Math.max(0, grp.data.timestamp - tRead + (Date.now() - (grp.recvAt || Date.now())) / 1000);
+}
+function grpTick() {
+  $$("#grp-table .grp-age[data-tread]").forEach(el => {
+    const a = grpAge(+el.dataset.tread);
+    if (a != null) el.textContent = `⏱ ${Math.floor(a)} s`;
+  });
+}
+
 function groupStart() {
+  clearInterval(grp.tick);
+  grp.tick = setInterval(grpTick, 1000);
   if (!grp.data) $("#grp-status").textContent = t("Reading all nodes…");
   groupPoll();
 }
-function groupStop() { clearTimeout(grp.timer); grp.timer = null; }
+function groupStop() { clearTimeout(grp.timer); grp.timer = null; clearInterval(grp.tick); grp.tick = null; }
 
 async function groupPoll() {
   clearTimeout(grp.timer); grp.timer = null;
@@ -1033,6 +1051,7 @@ async function groupPoll() {
   grp.busy = true;
   try {
     grp.data = await api("GET", "/api/group/status");
+    grp.recvAt = Date.now();
     renderGroup();
     $("#grp-status").textContent = t("Updated {time}", { time: nowTime() });
   } catch (e) {
@@ -1040,7 +1059,7 @@ async function groupPoll() {
   } finally {
     grp.busy = false;
     if ($("#tab-group").classList.contains("active") && $("#grp-auto").checked)
-      grp.timer = setTimeout(groupPoll, 1000 * (+((grp.data && grp.data.settings) || settings.group || {}).refresh_s || 3));
+      grp.timer = setTimeout(groupPoll, 1000 * (+((grp.data && grp.data.settings) || settings.group || {}).refresh_s || 10));
   }
 }
 
@@ -1086,7 +1105,8 @@ function renderGroup() {
       const g = grpGrade(n, f);
       let tip = g ? t("Setpoint {sp} rpm · off by {d} rpm ({p} % of max.)", { sp: fmtRpm(g.sp), d: fmtRpm(Math.abs(f.rpm - g.sp)), p: g.pct.toFixed(1) }) : "";
       if (f.stale) tip = t("Last value, {s} s old – no new reading yet", { s: Math.round(f.age) }) + (f.error ? ` (${f.error})` : "") + (tip ? "\n" + tip : "");
-      const age = f.stale ? `<small class="grp-age">⏱ ${Math.round(f.age)} s</small>` : "";
+      const a = grpAge(f.t_read);
+      const age = a == null ? "" : `<small class="grp-age" data-tread="${f.t_read}" title="${esc(t("Seconds since this fan was last read"))}">⏱ ${Math.floor(a)} s</small>`;
       return `<td class="num"><div class="grp-rpm ${g ? g.cls : ""} ${f.stale ? "stale" : ""}" title="${esc(tip)}"><b>${age}${fmtRpm(f.rpm)}</b><span class="grp-bar"><i style="width:${pct.toFixed(1)}%"></i></span></div></td>`;
     }).join("");
     return `<tr class="grp-${state}" title="${esc(n.error || "")}">
@@ -1100,7 +1120,7 @@ function renderGroup() {
 // setpoint of a fan from the node's own channel 1 read-back; colour by the difference
 function grpGrade(n, f) {
   if (!n.master || f.rpm == null) return null;
-  const sc = grpScale(), max = f.max_rpm || (sc ? sc.r10 : 0);
+  const sc = grpScale(), max = f.max_rpm || (sc ? sc.hi : 0);
   if (!max) return null;
   const sp = sc ? voltsToRpm(n.master.volts, sc) : n.master.volts / 10 * max;
   const pct = Math.abs(f.rpm - sp) / max * 100;
@@ -1127,7 +1147,7 @@ function kpRender() {
   const valid = !isNaN(v) && v >= -1e-9 && v <= 10 + 1e-9;
   $("#kp-value").textContent = s === "" ? "0" : s;
   $("#keypad .kp-display small").textContent = sc ? "rpm" : "V";
-  $("#kp-hint").textContent = sc ? t("Enter {a} – {b} rpm", { a: fmtRpm(sc.r0), b: fmtRpm(sc.r10) }) : t("Enter 0.0 – 10.0 V");
+  $("#kp-hint").textContent = sc ? t("Enter {a} – {b} rpm", { a: fmtRpm(sc.lo), b: fmtRpm(sc.hi) }) : t("Enter 0.0 – 10.0 V");
   $('#keypad [data-kp="."]').disabled = !!sc;
   $$("#keypad [data-kp-set]").forEach(b => b.textContent = sc ? fmtRpm(voltsToRpm(+b.dataset.kpSet, sc)) : `${+b.dataset.kpSet * 10} %`);
   $("#kp-pct").textContent = valid ? (sc ? `${fmtV(v)} V · ${Math.round(v * 10)} %` : `${Math.round(v * 10)} %`) : "– %";

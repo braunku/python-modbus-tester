@@ -377,7 +377,7 @@ def group_status():
         raise HTTPException(400, f"Fan model definitions invalid: {e}")
     gs = site.load()["group"]
     nodes = group.status(storage.list_nodes(), p, model, _group_scan, lambda a: _scans.pop(a, None),
-                         pool, set(runs.busy_nodes), gs["fan_ids"], gs["fan_hold_s"])
+                         pool, set(runs.busy_nodes), gs["fan_ids"], gs["fan_hold_s"], gs["fan_delay_s"])
     return {"nodes": nodes, "master_volts": site.load().get("group_master_volts"),
             "fans": [{"name": f"Fan {i + 1}", "id": sid} for i, sid in enumerate(gs["fan_ids"])],
             "settings": gs,

@@ -514,6 +514,10 @@ def test_group_status_master_and_settings():
     st.add_node("G2", "simulate3")              # fan 2 does not answer
     st.add_node("G3", "10.255.255.1:5999")      # offline
     with TestClient(app) as client:
+        g = client.get("/api/settings").json()["group"]
+        assert (g["refresh_s"], g["fan_hold_s"], g["fan_delay_s"]) == (10, 300, 3)     # defaults
+        assert client.put("/api/settings", json={"group": {"fan_delay_s": 31}}).status_code == 400
+        client.put("/api/settings", json={"group": {"fan_delay_s": 0}})                # keep the test fast
         r = client.get("/api/group/status")
         assert r.status_code == 200, r.text
         d = r.json()
@@ -537,7 +541,12 @@ def test_group_status_master_and_settings():
         # Setup: rpm scaling, refresh, and turning Group mode off
         r = client.put("/api/settings", json={"group": {"rpm_at_0v": 0, "rpm_at_10v": 3000, "refresh_s": 5}})
         assert r.status_code == 200 and r.json()["group"]["rpm_at_10v"] == 3000
-        assert client.put("/api/settings", json={"group": {"rpm_at_0v": 500, "rpm_at_10v": 100}}).status_code == 400
+        assert client.put("/api/settings", json={"group": {"rpm_at_0v": 500, "rpm_at_10v": 500}}).status_code == 400
+        assert client.put("/api/settings", json={"group": {"rpm_at_0v": 500, "rpm_at_10v": -1}}).status_code == 400
+        r = client.put("/api/settings", json={"group": {"rpm_at_0v": 1325, "rpm_at_10v": 0}})   # inverted
+        assert r.status_code == 200 and r.json()["group"]["rpm_at_10v"] == 0.0
+        assert (r.json()["group"]["rpm_at_0v"], r.json()["group"]["rpm_at_10v"]) == (1325.0, 0.0)
+        client.put("/api/settings", json={"group": {"rpm_at_0v": 0, "rpm_at_10v": 3000}})
         assert client.put("/api/settings", json={"group": {"refresh_s": 0}}).status_code == 400
         for bad in ({"fan_ids": [11, 11, 13]}, {"fan_ids": [11, 12]}, {"fan_ids": [0, 12, 13]},
                     {"tol_ok_pct": 20, "tol_warn_pct": 10}):
@@ -583,3 +592,20 @@ def test_group_keeps_last_fan_reading_until_hold_expires():
     assert not r["fans"][0]["stale"] and r["fans"][0]["age"] == 0
     r = run(0)                                                # hold time over -> no answer
     assert r["fans"][1]["rpm"] is None and not r["fans"][1]["stale"]
+
+
+def test_group_delay_between_fans_and_read_times():
+    from app import group
+    from app.modbus_tcp import ConnectionPool
+    addr = _start_sim_node(sim.Node(0, fan_ao={11: (7, 1), 12: (7, 1), 13: (7, 1)}))
+    pool = ConnectionPool(timeout=1.0)
+    prof_ = parse_profile(load_profile_text())
+    sc = wago.scan(pool.get(addr), addr)
+    model = load_models()["ebmpapst-simple"]
+    n = [{"id": 1, "name": "N", "address": addr}]
+    t0 = time.time()
+    r = group.status(n, prof_, model, lambda a: sc, lambda a: None, pool, set(), [11, 12, 13], 300, 0.5)[0]
+    took = time.time() - t0
+    assert took >= 1.0                                   # two pauses of 0.5 s between three fans
+    ts = [f["t_read"] for f in r["fans"]]
+    assert all(t is not None for t in ts) and ts[1] - ts[0] >= 0.45 and ts[2] - ts[1] >= 0.45

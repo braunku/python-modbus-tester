@@ -78,25 +78,26 @@ def _read_fan(reader: FanReader, model: dict, key: tuple, slave: int) -> tuple:
 
 
 def _fan_speeds(client, sc: wago.NodeScan, profile, model: dict, fan_ids: list[int],
-                address: str = "", hold_s: float = 90) -> list[dict]:
-    """Read the fans one after another (one RS-485 line, one request at a time)."""
+                address: str = "", hold_s: float = 300, delay_s: float = 0) -> list[dict]:
+    """Read the fans one after another (one RS-485 line, one request at a time), with a pause of
+    delay_s between them. t_read = time of the value shown (epoch s), for the "seconds since" counter."""
     fans = profile.fans
     out = [{"name": f"Fan {i + 1}", "slave": sid, "rpm": None, "max_rpm": None, "error": None,
-            "stale": False, "age": None} for i, sid in enumerate(fan_ids)]
+            "stale": False, "age": None, "t_read": None} for i, sid in enumerate(fan_ids)]
     if not out:
         return out
-    now = time.time()
 
     def finish(f, rpm, mx, err):
-        key = (address, f["slave"])
+        key, now = (address, f["slave"]), time.time()
         if rpm is not None:
-            f.update(rpm=rpm, max_rpm=mx, error=None, age=0)
+            f.update(rpm=rpm, max_rpm=mx, error=None, age=0, t_read=now)
             _last[key] = {"rpm": rpm, "max_rpm": mx, "t": now}
             return
         f["error"] = err
         last = _last.get(key)
         if last and now - last["t"] <= hold_s:          # keep showing the last good value
-            f.update(rpm=last["rpm"], max_rpm=last["max_rpm"], stale=True, age=round(now - last["t"], 1))
+            f.update(rpm=last["rpm"], max_rpm=last["max_rpm"], stale=True, age=round(now - last["t"], 1),
+                     t_read=last["t"])
 
     serial = sc.serial_modules()
     if len(serial) < fans.serial_module:
@@ -111,10 +112,12 @@ def _fan_speeds(client, sc: wago.NodeScan, profile, model: dict, fan_ids: list[i
         return out
     reader = FanReader(RtuMaster(t, timeout=profile.fans.rtu_timeout_s, retries=0), model)
     module_error = None
-    for f in out:
+    for i, f in enumerate(out):
         if module_error:                       # the 652 itself is not answering: don't wait per fan
             finish(f, None, None, module_error)
             continue
+        if i and delay_s > 0:
+            time.sleep(delay_s)                # give the RS-485 line / fans a pause between reads
         try:
             rpm, mx, err = _read_fan(reader, model, (address, f["slave"]), f["slave"])
         except (RtuError, ModbusError, OSError) as e:
@@ -126,7 +129,7 @@ def _fan_speeds(client, sc: wago.NodeScan, profile, model: dict, fan_ids: list[i
 
 
 def status(nodes: list[dict], profile, model: dict, get_scan: Callable, forget: Callable,
-           pool, busy: set, fan_ids: list[int], hold_s: float = 90) -> list[dict]:
+           pool, busy: set, fan_ids: list[int], hold_s: float = 300, delay_s: float = 0) -> list[dict]:
     def one(n):
         res = {"id": n["id"], "name": n["name"], "address": n["address"], "online": False,
                "busy": n["id"] in busy, "error": None, "master": None, "fans": []}
@@ -146,7 +149,7 @@ def status(nodes: list[dict], profile, model: dict, get_scan: Callable, forget: 
             forget_fans(n["address"])
             res["error"] = str(e)
             return res
-        res["fans"] = _fan_speeds(client, sc, profile, model, fan_ids, n["address"], hold_s)
+        res["fans"] = _fan_speeds(client, sc, profile, model, fan_ids, n["address"], hold_s, delay_s)
         return res
 
     if not nodes:

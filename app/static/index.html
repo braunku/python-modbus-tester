@@ -273,7 +273,7 @@
           <div class="grp-scale">
             <span>0 V =</span><input type="number" id="set-grp-r0" min="0" step="1" style="width:110px"><span>rpm</span>
             <span class="grp-scale-arrow">⟶</span>
-            <span>10 V =</span><input type="number" id="set-grp-r10" min="1" step="1" style="width:110px" placeholder="(volts)" data-i18n-ph><span>rpm</span>
+            <span>10 V =</span><input type="number" id="set-grp-r10" min="0" step="1" style="width:110px" placeholder="(volts)" data-i18n-ph><span>rpm</span>
           </div>
           <div class="muted" style="font-size:12px;margin-top:6px" data-i18n>With rpm at 10 V set, the master fan speed is entered in rpm and converted to 0–10 V on a straight line. Leave it empty to enter volts.</div>
         </div>
@@ -294,6 +294,11 @@
             <span class="grp-dot bad"></span><span data-i18n>above: far off</span>
           </div>
           <div class="muted" style="font-size:12px;margin-top:6px" data-i18n>Difference between actual speed and setpoint, in % of the fan's max. speed.</div>
+        </div>
+        <label for="set-grp-delay" data-i18n>Delay between fans</label>
+        <div>
+          <div class="grp-scale"><input type="number" id="set-grp-delay" min="0" max="30" step="0.5" style="width:90px"><span>s</span></div>
+          <div class="muted" style="font-size:12px;margin-top:6px" data-i18n>Pause between reading fan 1, 2 and 3 on the same node. Nodes are still read at the same time.</div>
         </div>
         <label for="set-grp-hold" data-i18n>Keep last fan reading</label>
         <div>

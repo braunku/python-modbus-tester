@@ -321,3 +321,4 @@ dialog.keypad::backdrop { background: rgba(10, 12, 16, .55); }
 .grp-rpm.stale b { opacity: .65; }
 .grp-rpm.stale .grp-bar i { opacity: .5; }
 .grp-age { font-size: 11px; font-weight: 500; color: var(--muted); margin-right: 6px; opacity: 1; }
+.grp-rpm.stale .grp-age { color: var(--warn); font-weight: 600; }
