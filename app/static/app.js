@@ -835,7 +835,7 @@ $("#profile-text").addEventListener("keydown", e => {
 // SETUP / THEME / BRANDING
 // =====================================================================
 let settings = { digital_parts: {}, group: { enabled: true, refresh_s: 3, rpm_at_0v: 0, rpm_at_10v: null,
-  fan_ids: [11, 12, 13], tol_ok_pct: 5, tol_warn_pct: 15 } };
+  fan_ids: [11, 12, 13], tol_ok_pct: 5, tol_warn_pct: 15, fan_hold_s: 90 } };
 const PART_KEYS = ["DI2", "DI4", "DI8", "DI16", "DO2", "DO4", "DO8", "DO16"];
 
 async function loadSettings() {
@@ -878,6 +878,7 @@ function renderSetup() {
   (g.fan_ids || [11, 12, 13]).forEach((id, i) => $("#set-grp-id" + (i + 1)).value = id);
   $("#set-grp-tok").value = g.tol_ok_pct ?? 5;
   $("#set-grp-twarn").value = g.tol_warn_pct ?? 15;
+  $("#set-grp-hold").value = g.fan_hold_s ?? 90;
 }
 $("#logo-file").onchange = e => {
   const f = e.target.files[0];
@@ -903,7 +904,8 @@ $("#btn-save-setup").onclick = async () => {
     const group = { enabled: $("#set-grp-enabled").checked, refresh_s: +$("#set-grp-refresh").value,
                     rpm_at_0v: +($("#set-grp-r0").value || 0), rpm_at_10v: r10 === "" ? null : +r10,
                     fan_ids: [1, 2, 3].map(i => +$("#set-grp-id" + i).value),
-                    tol_ok_pct: +$("#set-grp-tok").value, tol_warn_pct: +$("#set-grp-twarn").value };
+                    tol_ok_pct: +$("#set-grp-tok").value, tol_warn_pct: +$("#set-grp-twarn").value,
+                    fan_hold_s: +($("#set-grp-hold").value || 0) };
     await api("PUT", "/api/settings", { site_name: $("#set-site").value, digital_parts, group });
     await loadSettings(); renderSetup();
     if (node.scan) $("#rack").innerHTML = rackHtml(node.scan), renderScan(node.scan);
@@ -1052,11 +1054,13 @@ function renderGroup() {
   const read = fans.filter(f => f.rpm != null), running = read.filter(f => f.rpm > 50);
   const graded = online.flatMap(n => n.fans.map(f => grpGrade(n, f))).filter(Boolean);
   const offSet = graded.filter(g => g.cls === "warn" || g.cls === "bad").length;
+  const held = read.filter(f => f.stale).length;
   $("#gs-online").textContent = `${online.length} / ${nodes.length}`;
   $("#gs-online-sub").textContent = nodes.length - online.length ? t("{n} offline", { n: nodes.length - online.length }) : "";
   $("#gs-fans").textContent = `${running.length} / ${fans.length}`;
   $("#gs-fans-sub").textContent = [fans.length - read.length ? t("{n} not answering", { n: fans.length - read.length }) : "",
-    offSet ? t("{n} off setpoint", { n: offSet }) : ""].filter(Boolean).join(" · ");
+    offSet ? t("{n} off setpoint", { n: offSet }) : "",
+    held ? t("{n} showing last value", { n: held }) : ""].filter(Boolean).join(" · ");
   $("#gs-avg").textContent = read.length ? fmtRpm(read.reduce((a, f) => a + f.rpm, 0) / read.length) : "–";
   const rpms = read.map(f => f.rpm);
   $("#gs-range").textContent = rpms.length ? `${fmtRpm(Math.min(...rpms))} – ${fmtRpm(Math.max(...rpms))}` : "–";
@@ -1080,8 +1084,10 @@ function renderGroup() {
       if (!f || f.rpm == null) return `<td class="num"><span class="grp-ferr" title="${esc(f && f.error || "")}">⚠ ${t("no answer")}</span></td>`;
       const pct = f.max_rpm ? Math.max(0, Math.min(100, f.rpm / f.max_rpm * 100)) : 0;
       const g = grpGrade(n, f);
-      const tip = g ? t("Setpoint {sp} rpm · off by {d} rpm ({p} % of max.)", { sp: fmtRpm(g.sp), d: fmtRpm(Math.abs(f.rpm - g.sp)), p: g.pct.toFixed(1) }) : "";
-      return `<td class="num"><div class="grp-rpm ${g ? g.cls : ""}" title="${esc(tip)}"><b>${fmtRpm(f.rpm)}</b><span class="grp-bar"><i style="width:${pct.toFixed(1)}%"></i></span></div></td>`;
+      let tip = g ? t("Setpoint {sp} rpm · off by {d} rpm ({p} % of max.)", { sp: fmtRpm(g.sp), d: fmtRpm(Math.abs(f.rpm - g.sp)), p: g.pct.toFixed(1) }) : "";
+      if (f.stale) tip = t("Last value, {s} s old – no new reading yet", { s: Math.round(f.age) }) + (f.error ? ` (${f.error})` : "") + (tip ? "\n" + tip : "");
+      const age = f.stale ? `<small class="grp-age">⏱ ${Math.round(f.age)} s</small>` : "";
+      return `<td class="num"><div class="grp-rpm ${g ? g.cls : ""} ${f.stale ? "stale" : ""}" title="${esc(tip)}"><b>${age}${fmtRpm(f.rpm)}</b><span class="grp-bar"><i style="width:${pct.toFixed(1)}%"></i></span></div></td>`;
     }).join("");
     return `<tr class="grp-${state}" title="${esc(n.error || "")}">
       <td><span class="grp-pill ${state}"><i></i>${label}</span></td>

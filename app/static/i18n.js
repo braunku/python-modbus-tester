@@ -111,7 +111,9 @@ const I18N_DICT = /*DICT*/{
     "Speed colors": "转速颜色", "in range up to": "正常范围，最多",
     "slightly off up to": "略有偏差，最多", "above: far off": "超过：偏差过大",
     "Difference between actual speed and setpoint, in % of the fan's max. speed.": "实际转速与设定值之差，以风扇最大转速的百分比表示。", "{n} off setpoint": "{n} 个偏离设定值",
-    "Fan {n}": "风扇 {n}", "Setpoint {sp} rpm · off by {d} rpm ({p} % of max.)": "设定值 {sp} rpm · 偏差 {d} rpm（最大值的 {p} %）"
+    "Fan {n}": "风扇 {n}", "Setpoint {sp} rpm · off by {d} rpm ({p} % of max.)": "设定值 {sp} rpm · 偏差 {d} rpm（最大值的 {p} %）",
+    "Keep last fan reading": "保留最后一次风扇读数", "When a fan read fails or is slow, the last good speed stays in the table (with its age) for up to this long. After that the fan shows \"no answer\". 0 = don't keep.": "风扇读取失败或较慢时，最后一次有效转速（及其时长）会在表格中保留至多这么久。之后显示“无响应”。0 = 不保留。",
+    "{n} showing last value": "{n} 个显示上次数值", "Last value, {s} s old – no new reading yet": "上次数值，{s} 秒前 – 尚无新读数"
   },
   "de": {
     "Digital input, {n} ch": "Digitaleingang, {n} Kanäle", "Digital output, {n} ch": "Digitalausgang, {n} Kanäle", "Digital I/O, {n} bit": "Digital-E/A, {n} Bit",
@@ -215,7 +217,9 @@ const I18N_DICT = /*DICT*/{
     "Speed colors": "Drehzahlfarben", "in range up to": "im Bereich bis",
     "slightly off up to": "leicht abweichend bis", "above: far off": "darüber: stark abweichend",
     "Difference between actual speed and setpoint, in % of the fan's max. speed.": "Abweichung der Ist-Drehzahl vom Sollwert, in % der max. Drehzahl des Lüfters.", "{n} off setpoint": "{n} weichen vom Sollwert ab",
-    "Fan {n}": "Lüfter {n}", "Setpoint {sp} rpm · off by {d} rpm ({p} % of max.)": "Sollwert {sp} rpm · Abweichung {d} rpm ({p} % von max.)"
+    "Fan {n}": "Lüfter {n}", "Setpoint {sp} rpm · off by {d} rpm ({p} % of max.)": "Sollwert {sp} rpm · Abweichung {d} rpm ({p} % von max.)",
+    "Keep last fan reading": "Letzten Lüfterwert halten", "When a fan read fails or is slow, the last good speed stays in the table (with its age) for up to this long. After that the fan shows \"no answer\". 0 = don't keep.": "Schlägt ein Lüfter-Lesevorgang fehl oder ist er langsam, bleibt die letzte gültige Drehzahl (mit ihrem Alter) bis zu dieser Zeit in der Tabelle. Danach zeigt der Lüfter „keine Antwort“. 0 = nicht halten.",
+    "{n} showing last value": "{n} zeigen letzten Wert", "Last value, {s} s old – no new reading yet": "Letzter Wert, {s} s alt – noch kein neuer Messwert"
   },
   "es": {
     "Digital input, {n} ch": "Entrada digital, {n} canales", "Digital output, {n} ch": "Salida digital, {n} canales", "Digital I/O, {n} bit": "E/S digital, {n} bits",
@@ -319,7 +323,9 @@ const I18N_DICT = /*DICT*/{
     "Speed colors": "Colores de velocidad", "in range up to": "en rango hasta",
     "slightly off up to": "ligeramente fuera hasta", "above: far off": "por encima: muy fuera",
     "Difference between actual speed and setpoint, in % of the fan's max. speed.": "Diferencia entre la velocidad real y la consigna, en % de la velocidad máx. del ventilador.", "{n} off setpoint": "{n} fuera de consigna",
-    "Fan {n}": "Ventilador {n}", "Setpoint {sp} rpm · off by {d} rpm ({p} % of max.)": "Consigna {sp} rpm · desviación {d} rpm ({p} % del máx.)"
+    "Fan {n}": "Ventilador {n}", "Setpoint {sp} rpm · off by {d} rpm ({p} % of max.)": "Consigna {sp} rpm · desviación {d} rpm ({p} % del máx.)",
+    "Keep last fan reading": "Mantener la última lectura", "When a fan read fails or is slow, the last good speed stays in the table (with its age) for up to this long. After that the fan shows \"no answer\". 0 = don't keep.": "Si una lectura falla o es lenta, la última velocidad válida (con su antigüedad) se mantiene en la tabla hasta este tiempo. Después el ventilador muestra «sin respuesta». 0 = no mantener.",
+    "{n} showing last value": "{n} con el último valor", "Last value, {s} s old – no new reading yet": "Último valor, hace {s} s – aún sin lectura nueva"
   }
 }/*END*/;
 

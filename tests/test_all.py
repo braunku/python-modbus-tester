@@ -553,3 +553,33 @@ def test_group_status_master_and_settings():
         client.post("/api/group/master", json={"volts": 0})
     for n in st.list_nodes():
         st.delete_node(n["id"])
+
+
+def test_group_keeps_last_fan_reading_until_hold_expires():
+    from app import group
+    from app.modbus_tcp import ConnectionPool
+    node = sim.Node(0, fan_ao={11: (7, 1), 12: (7, 1), 13: (7, 1)})
+    addr = _start_sim_node(node)
+    pool = ConnectionPool(timeout=1.0)
+    prof_ = parse_profile(load_profile_text())
+    prof_.fans.rtu_timeout_s = 0.3
+    model = load_models()["ebmpapst-simple"]
+    scans = {}
+
+    def get_scan(a):
+        if a not in scans:
+            scans[a] = wago.scan(pool.get(a), a)
+        return scans[a]
+
+    n = [{"id": 1, "name": "N", "address": addr}]
+    run = lambda hold: group.status(n, prof_, model, get_scan, lambda a: None, pool, set(), [11, 12, 13], hold)[0]
+    r = run(90)
+    assert [f["rpm"] is not None and not f["stale"] for f in r["fans"]] == [True] * 3
+    assert group._max_rpm[(addr, 12)] == 3000                 # max. speed read once and cached
+    node.fans.pop(12)                                         # fan 12 stops answering
+    r = run(90)
+    f2 = r["fans"][1]
+    assert f2["stale"] and f2["rpm"] is not None and f2["error"] and f2["age"] >= 0
+    assert not r["fans"][0]["stale"] and r["fans"][0]["age"] == 0
+    r = run(0)                                                # hold time over -> no answer
+    assert r["fans"][1]["rpm"] is None and not r["fans"][1]["stale"]

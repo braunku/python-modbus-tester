@@ -295,6 +295,11 @@
           </div>
           <div class="muted" style="font-size:12px;margin-top:6px" data-i18n>Difference between actual speed and setpoint, in % of the fan's max. speed.</div>
         </div>
+        <label for="set-grp-hold" data-i18n>Keep last fan reading</label>
+        <div>
+          <div class="grp-scale"><input type="number" id="set-grp-hold" min="0" max="3600" step="5" style="width:90px"><span>s</span></div>
+          <div class="muted" style="font-size:12px;margin-top:6px" data-i18n>When a fan read fails or is slow, the last good speed stays in the table (with its age) for up to this long. After that the fan shows "no answer". 0 = don't keep.</div>
+        </div>
       </div>
     </div>
     <button id="btn-save-setup" class="primary" data-i18n>Save setup</button>

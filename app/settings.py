@@ -23,7 +23,8 @@ DEFAULTS = {
     # fan_ids: Modbus IDs of the three fans on every node, read one after another.
     # tol_ok_pct / tol_warn_pct: |actual - setpoint| in % of the fan's max. speed for green / yellow.
     "group": {"enabled": True, "refresh_s": 3, "rpm_at_0v": 0, "rpm_at_10v": None,
-              "fan_ids": [11, 12, 13], "tol_ok_pct": 5, "tol_warn_pct": 15},
+              "fan_ids": [11, 12, 13], "tol_ok_pct": 5, "tol_warn_pct": 15,
+              "fan_hold_s": 90},   # keep showing the last good fan reading this long when reads fail
     # Digital modules only report "n inputs / n outputs" - which part number to show for them.
     "digital_parts": {
         "DI2": "750-400", "DI4": "750-402", "DI8": "750-430", "DI16": "750-1405",
@@ -85,8 +86,15 @@ def clean_group(g: dict) -> dict:
         raise ValueError("Group settings: tolerances must be numbers")
     if not 0 < ok < warn <= 100:
         raise ValueError("Group settings: tolerances must be 0 < green < yellow ≤ 100 %")
+    try:
+        hold = float(g.get("fan_hold_s", 90))
+    except (TypeError, ValueError):
+        raise ValueError("Group settings: keep-last-reading time must be a number")
+    if not 0 <= hold <= 3600:
+        raise ValueError("Group settings: keep the last fan reading 0 … 3600 s")
     return {"enabled": bool(g.get("enabled", True)), "refresh_s": refresh,
-            "rpm_at_0v": r0, "rpm_at_10v": r10, "fan_ids": ids, "tol_ok_pct": ok, "tol_warn_pct": warn}
+            "rpm_at_0v": r0, "rpm_at_10v": r10, "fan_ids": ids, "tol_ok_pct": ok, "tol_warn_pct": warn,
+            "fan_hold_s": hold}
 
 
 def set_group_master(volts: float) -> dict:

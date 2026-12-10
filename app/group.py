@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional
 
@@ -43,44 +44,89 @@ def volts_to_raw(volts: float, m: Module) -> int:
     return int(round(max(0.0, min(10.0, volts)) / 10.0 * _full(m)))
 
 
-def _fan_speeds(client, sc: wago.NodeScan, profile, model: dict, fan_ids: list[int]) -> list[dict]:
+# Last good fan readings, kept across polls: a slow or missed RS-485 answer shows the last value
+# (with its age) instead of "no answer" until it is older than fan_hold_s.
+_last: dict[tuple, dict] = {}      # (address, slave) -> {"rpm", "max_rpm", "t"}
+_max_rpm: dict[tuple, float] = {}  # (address, slave) -> max. speed (read once; it does not change)
+
+
+def forget_fans(address: str):
+    """Node went offline: read the max. speed again when it is back (it may be other fans)."""
+    for k in [k for k in _max_rpm if k[0] == address]:
+        _max_rpm.pop(k, None)
+
+
+def _read_fan(reader: FanReader, model: dict, key: tuple, slave: int) -> tuple:
+    """(rpm, max_rpm, error). Reads only the speed register once the max. speed is known."""
+    sp_key = model["speed_point"]
+    sp = model["points"][sp_key]
+    mx = _max_rpm.get(key)
+    if mx is None:
+        r = reader.read(slave, ([sp["ref"]] if sp.get("ref") else []) + [sp_key])
+        ref = r.get(sp["ref"], {}) if sp.get("ref") else {}
+        if ref.get("value"):
+            _max_rpm[key] = ref["value"]
+        return r[sp_key].get("value"), ref.get("value"), r[sp_key].get("error")
+    raw, errors = reader._read_raw(slave, [sp_key])
+    addr = (sp.get("type", "input"), int(sp["register"]))
+    if addr not in raw:
+        return None, mx, errors.get(addr, "not read")
+    v = raw[addr]
+    if sp.get("kind") == "relative":
+        return round(v / float(sp.get("full_scale", 64000)) * mx, 1), mx, None
+    return float(v) * float(sp.get("scale", 1)), mx, None
+
+
+def _fan_speeds(client, sc: wago.NodeScan, profile, model: dict, fan_ids: list[int],
+                address: str = "", hold_s: float = 90) -> list[dict]:
     """Read the fans one after another (one RS-485 line, one request at a time)."""
     fans = profile.fans
-    out = [{"name": f"Fan {i + 1}", "slave": sid, "rpm": None, "max_rpm": None, "error": None}
-           for i, sid in enumerate(fan_ids)]
+    out = [{"name": f"Fan {i + 1}", "slave": sid, "rpm": None, "max_rpm": None, "error": None,
+            "stale": False, "age": None} for i, sid in enumerate(fan_ids)]
     if not out:
         return out
+    now = time.time()
+
+    def finish(f, rpm, mx, err):
+        key = (address, f["slave"])
+        if rpm is not None:
+            f.update(rpm=rpm, max_rpm=mx, error=None, age=0)
+            _last[key] = {"rpm": rpm, "max_rpm": mx, "t": now}
+            return
+        f["error"] = err
+        last = _last.get(key)
+        if last and now - last["t"] <= hold_s:          # keep showing the last good value
+            f.update(rpm=last["rpm"], max_rpm=last["max_rpm"], stale=True, age=round(now - last["t"], 1))
+
     serial = sc.serial_modules()
     if len(serial) < fans.serial_module:
         for f in out:
-            f["error"] = "no 750-652 in this node"
+            finish(f, None, None, "no 750-652 in this node")
         return out
     try:
         t = transport_for(client, serial[fans.serial_module - 1], fans.byte_order)
     except RtuError as e:
         for f in out:
-            f["error"] = str(e)
+            finish(f, None, None, str(e))
         return out
     reader = FanReader(RtuMaster(t, timeout=profile.fans.rtu_timeout_s, retries=0), model)
     module_error = None
     for f in out:
         if module_error:                       # the 652 itself is not answering: don't wait per fan
-            f["error"] = module_error
+            finish(f, None, None, module_error)
             continue
         try:
-            r = reader.read(f["slave"])
+            rpm, mx, err = _read_fan(reader, model, (address, f["slave"]), f["slave"])
         except (RtuError, ModbusError, OSError) as e:
-            r = {"speed": {"value": None, "error": str(e)}}
-        sp, mx = r.get("speed", {}), r.get("max_speed", {})
-        f["rpm"], f["max_rpm"] = sp.get("value"), mx.get("value")
-        f["error"] = sp.get("error") if sp.get("value") is None else None
-        if f["error"] and "750-652" in f["error"]:
-            module_error = f["error"]
+            rpm, mx, err = None, None, str(e)
+        finish(f, rpm, mx, err if rpm is None else None)
+        if rpm is None and err and "750-652" in err:
+            module_error = err
     return out
 
 
 def status(nodes: list[dict], profile, model: dict, get_scan: Callable, forget: Callable,
-           pool, busy: set, fan_ids: list[int]) -> list[dict]:
+           pool, busy: set, fan_ids: list[int], hold_s: float = 90) -> list[dict]:
     def one(n):
         res = {"id": n["id"], "name": n["name"], "address": n["address"], "online": False,
                "busy": n["id"] in busy, "error": None, "master": None, "fans": []}
@@ -97,9 +143,10 @@ def status(nodes: list[dict], profile, model: dict, get_scan: Callable, forget: 
             res["online"] = True
         except (ModbusError, OSError, KeyError, ValueError) as e:
             forget(n["address"])           # rescan when it comes back (it may be a different node)
+            forget_fans(n["address"])
             res["error"] = str(e)
             return res
-        res["fans"] = _fan_speeds(client, sc, profile, model, fan_ids)
+        res["fans"] = _fan_speeds(client, sc, profile, model, fan_ids, n["address"], hold_s)
         return res
 
     if not nodes:
