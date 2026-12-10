@@ -333,11 +333,11 @@ function bindCards() {
   $$(".fan-mon").forEach(fm => {
     const pos = +fm.dataset.pos, card = fm.closest(".card");
     let busy = false, timer = null;
-    const read = async () => {
+    const read = async (auto) => {
       if (busy) return; busy = true;
       try {
         const rows = await api("POST", "/api/node/fan-read", { address: node.address, module: pos,
-          slave: +$(".f-slave", fm).value, model: $(".f-model", fm).value,
+          slave: +$(".f-slave", fm).value, model: $(".f-model", fm).value, auto: !!auto,
           byte_order: $(".r-swap", card).checked ? "high_first" : "low_first" });
         $(".f-table", fm).innerHTML = `<tr><th>${t("Point")}</th><th>${t("Register")}</th><th>${t("Raw")}</th><th>${t("Value")}</th></tr>` + rows.map(r =>
           `<tr class="sev-${r.severity || ""}"><td>${esc(r.name)}</td><td class="num">${r.type === "holding" ? "HR" : "IR"} ${hex4(r.register)}</td>
@@ -346,12 +346,12 @@ function bindCards() {
       } catch (e) { $(".f-table", fm).innerHTML = `<tr><td class="FAIL">${esc(e.message)}</td></tr>`; }
       finally { busy = false; }
     };
-    $(".f-read", fm).onclick = read;
+    $(".f-read", fm).onclick = () => read(false);
     $(".f-auto", fm).onchange = e => {
       clearInterval(timer);
       if (e.target.checked) {
-        read();
-        timer = setInterval(() => { if (!document.body.contains(fm)) return clearInterval(timer); read(); }, 2000);
+        read(false);
+        timer = setInterval(() => { if (!document.body.contains(fm)) return clearInterval(timer); read(true); }, 2000);
       }
     };
   });

@@ -144,6 +144,12 @@ The fans are read one after another over the node's 750-652 with the speed-only 
 * **Setup page → Group mode:** turn the page on/off, the refresh rate (1–60 s), the 0–10 V ↔ rpm scaling of the
   master command (empty = enter volts), the three fan Modbus IDs (default 11, 12, 13) and the color limits
   (default 5 % / 15 %).
+* **Background reading:** the server reads the fans in the background and keeps the last result; every open
+  Group page shows that same result. Each fan shows ✓ / ✗ counters of successful and failed Modbus reads.
+
+**Several browsers at once:** the Group page never multiplies the traffic. Live I/O and fan auto-read on the
+Node I/O page are shared too: browsers asking for the same node (or the same fan) at the same time get one
+coupler read between them. A click on *Read* or writing an output always gets fresh data.
 
 ## Technical reference
 

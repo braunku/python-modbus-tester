@@ -617,3 +617,67 @@ def test_group_delay_between_fans_and_read_times():
     assert took >= 1.0                                   # two pauses of 0.5 s between three fans
     ts = [f["t_read"] for f in r["fans"]]
     assert all(t is not None for t in ts) and ts[1] - ts[0] >= 0.45 and ts[2] - ts[1] >= 0.45
+
+
+# ------------------------------------------------------------------ shared reads (many browsers)
+
+def test_shared_reads_coalesce_and_share_errors():
+    from concurrent.futures import ThreadPoolExecutor
+    from app.shared import SharedReads
+    s, calls = SharedReads(), []
+
+    def slow():
+        calls.append(1)
+        time.sleep(0.3)
+        return len(calls)
+
+    with ThreadPoolExecutor(8) as ex:
+        res = list(ex.map(lambda _: s.get("k", slow, 0.0), range(8)))
+    assert res == [1] * 8 and len(calls) == 1             # 8 browsers, one read
+    assert s.get("k", slow, 5.0) == 1 and len(calls) == 1  # recent enough -> shared
+    assert s.get("k", slow, 0.0) == 2                      # max_age 0 -> new read
+    s.invalidate(lambda k: k == "k")
+    assert s.get("k", slow, 5.0) == 3
+
+    def bad():
+        calls.append(1)
+        time.sleep(0.2)
+        raise OSError("timed out")
+    n = len(calls)
+    with ThreadPoolExecutor(4) as ex:
+        errs = list(ex.map(lambda _: _raises(lambda: s.get("b", bad, 0.0)), range(4)))
+    assert errs == ["timed out"] * 4 and len(calls) == n + 1
+
+
+def _raises(fn):
+    try:
+        fn()
+    except Exception as e:
+        return str(e)
+
+
+def test_live_io_from_many_browsers_is_one_read(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from fastapi.testclient import TestClient
+    from app import main
+    with TestClient(main.app) as client:
+        assert client.get("/api/node/io?address=simulate").status_code == 200
+        n = main.shared.reads
+        real = main.wago.read_images
+
+        def slow_read(*a):
+            time.sleep(0.3)
+            return real(*a)
+        monkeypatch.setattr(main.wago, "read_images", slow_read)
+        main.shared.invalidate(lambda k: True)
+        with ThreadPoolExecutor(6) as ex:
+            rs = list(ex.map(lambda _: client.get("/api/node/io?address=simulate"), range(6)))
+        assert all(r.status_code == 200 for r in rs)
+        assert main.shared.reads == n + 1
+        # writing an output makes the next Live I/O read the coupler again
+        do = next(m for m in rs[0].json()["modules"] if m.get("do"))
+        assert client.post("/api/node/do", json={"address": "simulate", "module": do["position"],
+                                                 "channel": 1, "value": True}).status_code == 200
+        client.get("/api/node/io?address=simulate")
+        assert main.shared.reads == n + 2
+        client.post("/api/node/outputs-off", json={"address": "simulate"})

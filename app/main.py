@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from . import profile as prof
 from . import group, pdf_report, storage, wago
+from .shared import SharedReads
 from . import settings as site
 from .catalog import KIND_AO
 from .modbus_tcp import ConnectionPool, ModbusError
@@ -28,6 +29,10 @@ from .sequence import RunManager
 STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="WAGO Node Tester")
 pool = ConnectionPool(timeout=2.0)
+# Live I/O and fan auto-read from several browsers share one read per node / fan
+shared = SharedReads()
+IO_SHARE_S = 0.4          # browsers poll Live I/O every 0.5 s
+FAN_SHARE_S = 1.5         # fan auto-read every 2 s
 runs = RunManager(pool)
 _scans: dict[str, wago.NodeScan] = {}   # last scan per address (for live I/O)
 
@@ -103,14 +108,21 @@ def node_scan(body: AddressIn):
 
 @app.get("/api/node/io")
 def node_io(address: str):
-    try:
+    def read():
         sc = _get_scan(address)
         client = pool.get(address)
         inp, out = wago.read_images(client, sc)
         status = wago.read_coupler_status(client)
+        return {"timestamp": time.time(), "coupler": status, "modules": wago.decode_io(sc, inp, out)}
+    try:
+        return shared.get(("io", address), read, IO_SHARE_S)
     except (ModbusError, OSError) as e:
         _err(e)
-    return {"timestamp": time.time(), "coupler": status, "modules": wago.decode_io(sc, inp, out)}
+
+
+def _io_changed(address: str):
+    """An output was written: the next Live I/O request reads the coupler again."""
+    shared.invalidate(lambda k: k == ("io", address))
 
 
 class DoIn(BaseModel):
@@ -125,6 +137,7 @@ def node_do(body: DoIn):
     try:
         sc = _get_scan(body.address)
         wago.write_do(pool.get(body.address), sc.module(body.module), body.channel - 1, body.value)
+        _io_changed(body.address)
     except (KeyError, ValueError) as e:
         _err(e, 400)
     except (ModbusError, OSError) as e:
@@ -144,6 +157,7 @@ def node_ao(body: AoIn):
     try:
         sc = _get_scan(body.address)
         wago.write_ao(pool.get(body.address), sc.module(body.module), body.channel - 1, body.raw)
+        _io_changed(body.address)
     except (KeyError, ValueError) as e:
         _err(e, 400)
     except (ModbusError, OSError) as e:
@@ -155,6 +169,7 @@ def node_ao(body: AoIn):
 def node_outputs_off(body: AddressIn):
     try:
         wago.all_outputs_off(pool.get(body.address), _get_scan(body.address))
+        _io_changed(body.address)
     except (ModbusError, OSError) as e:
         _err(e)
     return {"ok": True}
@@ -219,6 +234,7 @@ class FanReadIn(BaseModel):
     model: str
     byte_order: str = "low_first"
     timeout: float = 1.0
+    auto: bool = False       # periodic auto-read: may share a result up to FAN_SHARE_S old
 
 
 @app.post("/api/node/fan-read")
@@ -231,9 +247,13 @@ def fan_read(body: FanReadIn):
         m = sc.module(body.module)
         if m.code != 652:
             raise ValueError(f"module {body.module} is {m.key}, not a 750-652")
-        master = RtuMaster(transport_for(pool.get(body.address), m, body.byte_order),
-                           timeout=body.timeout, retries=0)
-        res = FanReader(master, models[body.model]).read(body.slave)
+        def read():
+            master = RtuMaster(transport_for(pool.get(body.address), m, body.byte_order),
+                               timeout=body.timeout, retries=0)
+            return FanReader(master, models[body.model]).read(body.slave)
+        # a click on Read never gets an old result, but joins a read of the same fan still running
+        key = ("fan", body.address, body.module, body.slave, body.model, body.byte_order, body.timeout)
+        res = shared.get(key, read, FAN_SHARE_S if body.auto else 0.0)
     except (KeyError, ValueError) as e:
         _err(e, 400)
     except (ModbusError, OSError) as e:
