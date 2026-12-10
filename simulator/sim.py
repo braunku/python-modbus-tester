@@ -187,10 +187,11 @@ class Node:
         self.out = [0] * max(1, self.img["total_out_words"])
         self.fan_ao = dict(fan_ao or DEFAULT_FAN_AO)
         fans = {}
-        for s in (1, 2, 3):
-            if s in self.faults.get("fan_dead", set()):
+        for s in sorted({1, 2, 3} | set(self.fan_ao)):
+            n = s - 10 if 11 <= s <= 19 else s          # fault scenarios name fan n: slave n or 10+n
+            if n in self.faults.get("fan_dead", set()):
                 continue
-            fans[s] = Fan(s, self.faults.get("fan_max_rpm", {}).get(s))
+            fans[s] = Fan(s, self.faults.get("fan_max_rpm", {}).get(n))
         self.fans = fans
         self.serial = {m.position: SerialModule(fans, m.in_words * 2) for m in self.modules if m.code == 652}
         self.t0 = time.monotonic()
@@ -229,7 +230,7 @@ class Node:
             f.tick(dt)
         a_in = self.img["analog_in_words"]
         # simple plant model: fans cool the water/air, the pump (first DO module ch2) builds pressure
-        fan_frac = (sum(f.rpm for f in self.fans.values()) / (3 * Fan.MAX_RPM)) if self.fans else 0.0
+        fan_frac = (sum(f.rpm for f in self.fans.values()) / (len(self.fans) * Fan.MAX_RPM)) if self.fans else 0.0
         self.cooling += (4.0 * fan_frac - self.cooling) * min(1.0, dt / 4.0)
         dom = next((m for m in self.modules if m.out_bits >= 2), None)
         pump_on = self._do(dom.do_offset + 1) if dom else False

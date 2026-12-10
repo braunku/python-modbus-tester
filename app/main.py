@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import profile as prof
-from . import pdf_report, storage, wago
+from . import group, pdf_report, storage, wago
 from . import settings as site
 from .catalog import KIND_AO
 from .modbus_tcp import ConnectionPool, ModbusError
@@ -36,13 +36,25 @@ def _sim_config():
     from simulator.sim import key_to_code
     keys = site.load().get("sim_layout")
     layout = [key_to_code(k) for k in keys] if keys else None
-    fan_ao = None
+    fan_ao = {}
     try:
         devs = prof.load_profile().fans.devices
-        fan_ao = {d.slave_id: (d.ao.module, d.ao.channel) for d in devs if d.ao} or None
+        fan_ao = {d.slave_id: (d.ao.module, d.ao.channel) for d in devs if d.ao}
     except Exception:
         pass
-    return layout, fan_ao
+    # Group fans (Setup page) hang on channel 1 of the node's 0-10 V output module
+    try:
+        from simulator.sim import LAYOUT
+        from .catalog import decode_module
+        from types import SimpleNamespace
+        mods = [decode_module(i + 1, c) for i, c in enumerate(layout or LAYOUT)]
+        m = group.master_ao_module(SimpleNamespace(modules=mods))
+        if m:
+            for sid in site.load()["group"]["fan_ids"]:
+                fan_ao.setdefault(sid, (m.position, 1))
+    except Exception:
+        pass
+    return layout, fan_ao or None
 
 
 @app.on_event("startup")
@@ -341,6 +353,54 @@ def nodes_scan_all():
         return list(ex.map(one, nodes))
 
 
+# ---- group: fleet-wide fan speeds and master fan speed ----------------------
+
+def _group_scan(address: str) -> wago.NodeScan:
+    sc = _scans.get(address)
+    if sc is None:
+        p = prof.load_profile()
+        client = pool.get(address)
+        client.timeout = min(p.modbus_timeout_s, 1.5)
+        sc = wago.scan(client, address, p.module_overrides)
+        _scans[address] = sc
+    return sc
+
+
+@app.get("/api/group/status")
+def group_status():
+    if not site.load()["group"]["enabled"]:
+        raise HTTPException(403, "Group mode is turned off (Setup page)")
+    p = prof.load_profile()
+    try:
+        model = load_models(p.fan_models)[group.SIMPLE_MODEL]
+    except Exception as e:
+        raise HTTPException(400, f"Fan model definitions invalid: {e}")
+    gs = site.load()["group"]
+    nodes = group.status(storage.list_nodes(), p, model, _group_scan, lambda a: _scans.pop(a, None),
+                         pool, set(runs.busy_nodes), gs["fan_ids"])
+    return {"nodes": nodes, "master_volts": site.load().get("group_master_volts"),
+            "fans": [{"name": f"Fan {i + 1}", "id": sid} for i, sid in enumerate(gs["fan_ids"])],
+            "settings": gs,
+            "timestamp": time.time()}
+
+
+class MasterIn(BaseModel):
+    volts: float
+
+
+@app.post("/api/group/master")
+def group_master(body: MasterIn):
+    if not site.load()["group"]["enabled"]:
+        raise HTTPException(403, "Group mode is turned off (Setup page)")
+    if not 0.0 <= body.volts <= 10.0:
+        raise HTTPException(400, "master fan speed must be 0.0 … 10.0 V")
+    results = group.write_master(storage.list_nodes(), body.volts, _group_scan,
+                                 lambda a: _scans.pop(a, None), pool, set(runs.busy_nodes))
+    site.set_group_master(body.volts)
+    return {"volts": round(body.volts, 3), "results": results,
+            "ok": sum(1 for r in results if r["ok"]), "total": len(results)}
+
+
 # ---- profile ---------------------------------------------------------------
 
 @app.get("/api/profile", response_class=PlainTextResponse)
@@ -603,11 +663,15 @@ def settings_get():
 class SettingsIn(BaseModel):
     site_name: Optional[str] = None
     digital_parts: Optional[dict] = None
+    group: Optional[dict] = None
 
 
 @app.put("/api/settings")
 def settings_put(body: SettingsIn):
-    return site.save(body.model_dump(exclude_none=True))
+    try:
+        return site.save(body.model_dump(exclude_none=True))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 class LogoIn(BaseModel):

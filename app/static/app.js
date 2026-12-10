@@ -34,6 +34,7 @@ function showTab(name) {
   if (name === "profile" && !$("#profile-text").value) loadProfile();
   if (name === "setup") renderSetup();
   if (name === "sim") loadSim();
+  if (name === "group") groupStart(); else groupStop();
   localStorage.setItem("tab", name);
 }
 
@@ -833,7 +834,8 @@ $("#profile-text").addEventListener("keydown", e => {
 // =====================================================================
 // SETUP / THEME / BRANDING
 // =====================================================================
-let settings = { digital_parts: {} };
+let settings = { digital_parts: {}, group: { enabled: true, refresh_s: 3, rpm_at_0v: 0, rpm_at_10v: null,
+  fan_ids: [11, 12, 13], tol_ok_pct: 5, tol_warn_pct: 15 } };
 const PART_KEYS = ["DI2", "DI4", "DI8", "DI16", "DO2", "DO4", "DO8", "DO16"];
 
 async function loadSettings() {
@@ -843,6 +845,9 @@ async function loadSettings() {
   if (settings.has_logo) { img.src = "/api/logo?t=" + Date.now(); img.classList.add("show"); }
   else { img.removeAttribute("src"); img.classList.remove("show"); }
   if (settings.site_name) document.title = settings.site_name + " – WAGO " + t("Node Tester");
+  const on = settings.group ? settings.group.enabled : true;
+  $('#tabs button[data-tab="group"]').hidden = !on;
+  if (!on && $("#tab-group").classList.contains("active")) showTab("node");
 }
 
 function currentTheme() { return document.documentElement.getAttribute("data-theme") || "light"; }
@@ -863,6 +868,16 @@ function renderSetup() {
   $("#parts-grid").innerHTML = PART_KEYS.map(k => `<span>${t(k.startsWith("DI") ? "Digital in, {n} ch" : "Digital out, {n} ch", { n: k.slice(2) })}</span>
     <input data-part="${k}" value="${esc(parts[k] || "")}" placeholder="${k}">`).join("");
   $$("input[name=theme]").forEach(r => r.checked = r.value === currentTheme());
+  const g = settings.group || {};
+  $("#set-grp-enabled").checked = g.enabled !== false;
+  const sel = $("#set-grp-refresh"), rv = String(+(g.refresh_s || 3));
+  if (![...sel.options].some(o => o.value === rv)) sel.add(new Option(rv + " s", rv));
+  sel.value = rv;
+  $("#set-grp-r0").value = g.rpm_at_0v ?? 0;
+  $("#set-grp-r10").value = g.rpm_at_10v ?? "";
+  (g.fan_ids || [11, 12, 13]).forEach((id, i) => $("#set-grp-id" + (i + 1)).value = id);
+  $("#set-grp-tok").value = g.tol_ok_pct ?? 5;
+  $("#set-grp-twarn").value = g.tol_warn_pct ?? 15;
 }
 $("#logo-file").onchange = e => {
   const f = e.target.files[0];
@@ -884,7 +899,12 @@ $("#btn-save-setup").onclick = async () => {
   const digital_parts = {};
   $$("#parts-grid input").forEach(i => { if (i.value.trim()) digital_parts[i.dataset.part] = i.value.trim(); });
   try {
-    await api("PUT", "/api/settings", { site_name: $("#set-site").value, digital_parts });
+    const r10 = $("#set-grp-r10").value.trim();
+    const group = { enabled: $("#set-grp-enabled").checked, refresh_s: +$("#set-grp-refresh").value,
+                    rpm_at_0v: +($("#set-grp-r0").value || 0), rpm_at_10v: r10 === "" ? null : +r10,
+                    fan_ids: [1, 2, 3].map(i => +$("#set-grp-id" + i).value),
+                    tol_ok_pct: +$("#set-grp-tok").value, tol_warn_pct: +$("#set-grp-twarn").value };
+    await api("PUT", "/api/settings", { site_name: $("#set-site").value, digital_parts, group });
     await loadSettings(); renderSetup();
     if (node.scan) $("#rack").innerHTML = rackHtml(node.scan), renderScan(node.scan);
     toast(t("Setup saved"));
@@ -982,6 +1002,185 @@ $("#btn-add-sim").onclick = async () => {
   try { const r = await api("POST", "/api/nodes/import", { csv }); fleet = r.nodes; renderFleet(); toast(t("5 simulated nodes added")); }
   catch (e) { toast(e.message, true); }
 };
+
+// =====================================================================
+// GROUP: fan speeds of the whole fleet + master fan speed
+// =====================================================================
+const grp = { timer: null, busy: false, data: null, kp: "", settleUntil: 0 };
+const GRP_SETTLE_MS = 12000;     // fans ramp after a new setpoint: don't colour them red meanwhile
+const fmtRpm = v => v == null ? "–" : Math.round(v).toLocaleString(I18N.locale);
+const fmtV = v => v == null ? "–" : (+v).toFixed(1);
+
+// master command scaling (Setup page): rpm <-> 0-10 V on a straight line; null rpm_at_10v = volts
+function grpScale() {
+  const g = (grp.data && grp.data.settings) || settings.group || {};
+  return g.rpm_at_10v ? { r0: +g.rpm_at_0v || 0, r10: +g.rpm_at_10v } : null;
+}
+const voltsToRpm = (v, sc) => sc.r0 + (sc.r10 - sc.r0) * v / 10;
+const rpmToVolts = (r, sc) => (r - sc.r0) / (sc.r10 - sc.r0) * 10;
+
+function groupStart() {
+  if (!grp.data) $("#grp-status").textContent = t("Reading all nodes…");
+  groupPoll();
+}
+function groupStop() { clearTimeout(grp.timer); grp.timer = null; }
+
+async function groupPoll() {
+  clearTimeout(grp.timer); grp.timer = null;
+  if (grp.busy) return;
+  grp.busy = true;
+  try {
+    grp.data = await api("GET", "/api/group/status");
+    renderGroup();
+    $("#grp-status").textContent = t("Updated {time}", { time: nowTime() });
+  } catch (e) {
+    $("#grp-status").textContent = "⚠ " + e.message;
+  } finally {
+    grp.busy = false;
+    if ($("#tab-group").classList.contains("active") && $("#grp-auto").checked)
+      grp.timer = setTimeout(groupPoll, 1000 * (+((grp.data && grp.data.settings) || settings.group || {}).refresh_s || 3));
+  }
+}
+
+function renderGroup() {
+  const d = grp.data, nodes = d.nodes, fanNames = d.fans;
+  renderMasterDisplay(d.master_volts);
+  if ($("#keypad").open) kpRender();       // node count on the Send button follows the fleet
+  // summary tiles
+  const online = nodes.filter(n => n.online);
+  const fans = online.flatMap(n => n.fans);
+  const read = fans.filter(f => f.rpm != null), running = read.filter(f => f.rpm > 50);
+  const graded = online.flatMap(n => n.fans.map(f => grpGrade(n, f))).filter(Boolean);
+  const offSet = graded.filter(g => g.cls === "warn" || g.cls === "bad").length;
+  $("#gs-online").textContent = `${online.length} / ${nodes.length}`;
+  $("#gs-online-sub").textContent = nodes.length - online.length ? t("{n} offline", { n: nodes.length - online.length }) : "";
+  $("#gs-fans").textContent = `${running.length} / ${fans.length}`;
+  $("#gs-fans-sub").textContent = [fans.length - read.length ? t("{n} not answering", { n: fans.length - read.length }) : "",
+    offSet ? t("{n} off setpoint", { n: offSet }) : ""].filter(Boolean).join(" · ");
+  $("#gs-avg").textContent = read.length ? fmtRpm(read.reduce((a, f) => a + f.rpm, 0) / read.length) : "–";
+  const rpms = read.map(f => f.rpm);
+  $("#gs-range").textContent = rpms.length ? `${fmtRpm(Math.min(...rpms))} – ${fmtRpm(Math.max(...rpms))}` : "–";
+  $(".grp-stat:nth-child(1)").classList.toggle("bad", nodes.length > online.length);
+  $(".grp-stat:nth-child(2)").classList.toggle("bad", fans.length > read.length || graded.some(g => g.cls === "bad"));
+
+  $("#grp-table thead").innerHTML = `<tr><th>${t("Status")}</th><th>${t("IP address")}</th><th>${t("Name")}</th>
+    <th class="num">${t("Output ch 1")}</th>${fanNames.map((f, i) => `<th class="num">${esc(t("Fan {n}", { n: i + 1 }))} <small class="muted">ID ${esc(f.id)} · rpm</small></th>`).join("")}</tr>`;
+  if (!nodes.length) {
+    $("#grp-table tbody").innerHTML = `<tr><td colspan="${4 + fanNames.length}" class="grp-empty">${t("No nodes in the fleet. Add them on the Fleet page.")}</td></tr>`;
+    return;
+  }
+  $("#grp-table tbody").innerHTML = nodes.map(n => {
+    const state = !n.online ? "off" : n.busy ? "busy" : "on";
+    const label = { on: t("Online"), off: t("Offline"), busy: t("Under test") }[state];
+    const out = n.master ? `<span class="grp-volt">${fmtV(n.master.volts)} V</span><small class="muted"> · ${esc(n.master.part)}</small>`
+      : n.online ? `<span class="muted" title="${esc(t("No 0–10 V output module found"))}">–</span>` : "";
+    const fanCells = fanNames.map((_, i) => {
+      if (!n.online) return `<td class="num muted">–</td>`;
+      const f = n.fans[i];
+      if (!f || f.rpm == null) return `<td class="num"><span class="grp-ferr" title="${esc(f && f.error || "")}">⚠ ${t("no answer")}</span></td>`;
+      const pct = f.max_rpm ? Math.max(0, Math.min(100, f.rpm / f.max_rpm * 100)) : 0;
+      const g = grpGrade(n, f);
+      const tip = g ? t("Setpoint {sp} rpm · off by {d} rpm ({p} % of max.)", { sp: fmtRpm(g.sp), d: fmtRpm(Math.abs(f.rpm - g.sp)), p: g.pct.toFixed(1) }) : "";
+      return `<td class="num"><div class="grp-rpm ${g ? g.cls : ""}" title="${esc(tip)}"><b>${fmtRpm(f.rpm)}</b><span class="grp-bar"><i style="width:${pct.toFixed(1)}%"></i></span></div></td>`;
+    }).join("");
+    return `<tr class="grp-${state}" title="${esc(n.error || "")}">
+      <td><span class="grp-pill ${state}"><i></i>${label}</span></td>
+      <td><span class="grp-ip ${state}">${esc(n.address)}</span></td>
+      <td>${esc(n.name)}</td>
+      <td class="num">${out}</td>${fanCells}</tr>`;
+  }).join("");
+}
+
+// setpoint of a fan from the node's own channel 1 read-back; colour by the difference
+function grpGrade(n, f) {
+  if (!n.master || f.rpm == null) return null;
+  const sc = grpScale(), max = f.max_rpm || (sc ? sc.r10 : 0);
+  if (!max) return null;
+  const sp = sc ? voltsToRpm(n.master.volts, sc) : n.master.volts / 10 * max;
+  const pct = Math.abs(f.rpm - sp) / max * 100;
+  const g = (grp.data && grp.data.settings) || settings.group || {};
+  if (Date.now() < grp.settleUntil) return { cls: "settle", sp, pct };
+  return { cls: pct <= (g.tol_ok_pct ?? 5) ? "ok" : pct <= (g.tol_warn_pct ?? 15) ? "warn" : "bad", sp, pct };
+}
+
+function renderMasterDisplay(v) {
+  const sc = grpScale();
+  $("#grp-entry-v").textContent = v == null ? "–" : sc ? fmtRpm(voltsToRpm(v, sc)) : fmtV(v);
+  $(".grp-entry-num small").textContent = sc ? "rpm" : "V";
+  $("#grp-entry-pct").textContent = v == null ? t("not set") : sc ? `${fmtV(v)} V · ${Math.round(v * 10)} %` : `${Math.round(v * 10)} %`;
+  $("#grp-entry-fill").style.width = v == null ? "0" : `${Math.max(0, Math.min(100, v * 10))}%`;
+}
+
+// ---- keypad ----
+function kpVolts() {          // keypad entry -> volts (NaN if empty/invalid)
+  const sc = grpScale(), x = parseFloat(grp.kp);
+  return grp.kp === "" || isNaN(x) ? NaN : sc ? rpmToVolts(x, sc) : x;
+}
+function kpRender() {
+  const s = grp.kp, sc = grpScale(), v = kpVolts();
+  const valid = !isNaN(v) && v >= -1e-9 && v <= 10 + 1e-9;
+  $("#kp-value").textContent = s === "" ? "0" : s;
+  $("#keypad .kp-display small").textContent = sc ? "rpm" : "V";
+  $("#kp-hint").textContent = sc ? t("Enter {a} – {b} rpm", { a: fmtRpm(sc.r0), b: fmtRpm(sc.r10) }) : t("Enter 0.0 – 10.0 V");
+  $('#keypad [data-kp="."]').disabled = !!sc;
+  $$("#keypad [data-kp-set]").forEach(b => b.textContent = sc ? fmtRpm(voltsToRpm(+b.dataset.kpSet, sc)) : `${+b.dataset.kpSet * 10} %`);
+  $("#kp-pct").textContent = valid ? (sc ? `${fmtV(v)} V · ${Math.round(v * 10)} %` : `${Math.round(v * 10)} %`) : "– %";
+  $("#kp-hint").classList.toggle("bad", s !== "" && !valid);
+  const online = grp.data ? grp.data.nodes.filter(n => n.online && !n.busy).length : 0;
+  $("#kp-send").textContent = t("Send to {n} nodes", { n: online });
+  $("#kp-send").disabled = !valid || !online;
+}
+function kpPress(k) {
+  let s = grp.kp;
+  if (k === "back") s = s.slice(0, -1);
+  else if (k === ".") { if (grpScale()) return; if (!s.includes(".")) s = (s || "0") + "."; }
+  else if (/^\d$/.test(k)) {
+    const dec = s.split(".")[1];
+    if (dec != null && dec.length >= 2) return;           // two decimals are enough
+    s = (s === "0" ? "" : s) + k;
+  }
+  if (s.length > (grpScale() ? 6 : 5)) return;
+  grp.kp = s; kpRender();
+}
+$("#grp-entry").onclick = () => {
+  const v = grp.data && grp.data.master_volts, sc = grpScale();
+  grp.kp = v == null ? "" : sc ? String(Math.round(voltsToRpm(v, sc))) : String(+(+v).toFixed(2));
+  kpRender();
+  $("#keypad").showModal();
+};
+$$("#keypad [data-kp]").forEach(b => b.onclick = () => kpPress(b.dataset.kp));
+$$("#keypad [data-kp-set]").forEach(b => b.onclick = () => {
+  const sc = grpScale(), v = +b.dataset.kpSet;
+  grp.kp = sc ? String(Math.round(voltsToRpm(v, sc))) : b.dataset.kpSet; kpRender();
+});
+$("#kp-clear").onclick = () => { grp.kp = ""; kpRender(); };
+$("#kp-cancel").onclick = () => $("#keypad").close();
+$("#keypad").addEventListener("keydown", e => {
+  if (/^\d$/.test(e.key) || e.key === ".") kpPress(e.key);
+  else if (e.key === ",") kpPress(".");
+  else if (e.key === "Backspace") kpPress("back");
+  else if (e.key === "Enter") { if (!$("#kp-send").disabled) $("#kp-send").click(); }
+  else return;
+  e.preventDefault();
+});
+$("#kp-send").onclick = async () => {
+  const volts = Math.max(0, Math.min(10, Math.round(kpVolts() * 1000) / 1000));
+  $("#kp-send").disabled = true;
+  try {
+    const r = await api("POST", "/api/group/master", { volts });
+    $("#keypad").close();
+    const failed = r.results.filter(x => !x.ok), sc = grpScale();
+    const what = sc ? `${fmtRpm(voltsToRpm(r.volts, sc))} rpm (${fmtV(r.volts)} V)` : `${fmtV(r.volts)} V`;
+    $("#grp-apply-result").innerHTML = `<div class="${failed.length ? "bad" : "good"}">${failed.length ? "⚠" : "✓"} ${esc(t("Sent {v} to {ok}/{total} nodes", { v: what, ok: r.ok, total: r.total }))} · ${nowTime()}</div>`
+      + (failed.length ? `<ul>${failed.map(x => `<li><b>${esc(x.address)}</b> ${esc(x.error || "")}</li>`).join("")}</ul>` : "");
+    if (grp.data) grp.data.master_volts = r.volts;
+    grp.settleUntil = Date.now() + GRP_SETTLE_MS;
+    renderMasterDisplay(r.volts);
+    groupPoll();
+  } catch (e) { toast(e.message, true); kpRender(); }
+};
+$("#grp-refresh").onclick = () => groupPoll();
+$("#grp-auto").onchange = e => { if (e.target.checked) groupPoll(); else groupStop(); };
 
 const qs = new URLSearchParams(location.search);
 loadSettings().then(() => { if (localStorage.getItem("tab") === "setup") renderSetup(); });

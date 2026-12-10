@@ -22,7 +22,9 @@ SERVER_KEYS = ["running", "finished", "cancelled", "interrupted", "queued", "don
                "RTD reads the 850 °C limit (overrange): open sensor or broken wire",
                "RTD reads the -200 °C limit: sensor or wiring short-circuited",
                "Current below 4 mA: open loop, broken wire or transmitter without power",
-               "Current above 20 mA: transmitter fault or short to supply"]
+               "Current above 20 mA: transmitter fault or short to supply",
+               "RTD reads the 150 °C limit (overrange): open sensor or broken wire",
+               "RTD reads the -30 °C limit: sensor or wiring short-circuited"]
 
 
 def norm(s):

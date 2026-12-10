@@ -22,6 +22,7 @@
   <nav id="tabs">
     <button data-tab="node" class="active" data-i18n>Node I/O</button>
     <button data-tab="fleet" data-i18n>Fleet</button>
+    <button data-tab="group" data-i18n>Group</button>
     <button data-tab="runs" data-i18n>Test runs</button>
     <button data-tab="profile" data-i18n>Profile</button>
     <button data-tab="sim" data-i18n>Simulator</button>
@@ -115,6 +116,45 @@
       </tr></thead>
       <tbody></tbody>
     </table>
+  </section>
+
+  <!-- ============ GROUP ============ -->
+  <section id="tab-group" class="tab">
+    <div class="grp-top">
+      <div class="panel grp-master">
+        <div class="grp-master-head">
+          <h3 data-i18n>Master fan speed</h3>
+          <span class="muted grp-sub" data-i18n>0–10 V on channel 1 of the 0–10 V output module of every node</span>
+        </div>
+        <div class="grp-master-body">
+          <button id="grp-entry" class="grp-entry" title="Tap to enter a value" data-i18n-title>
+            <span class="grp-entry-num"><span id="grp-entry-v">–</span><small>V</small></span>
+            <span class="grp-entry-pct" id="grp-entry-pct"></span>
+            <span class="grp-entry-bar"><i id="grp-entry-fill"></i></span>
+            <span class="grp-entry-hint">⌨ <span data-i18n>Tap to enter a value</span></span>
+          </button>
+          <div id="grp-apply-result" class="grp-apply"></div>
+        </div>
+      </div>
+      <div class="grp-stats">
+        <div class="grp-stat"><b data-i18n>Nodes online</b><span id="gs-online">–</span><small id="gs-online-sub"></small></div>
+        <div class="grp-stat"><b data-i18n>Fans running</b><span id="gs-fans">–</span><small id="gs-fans-sub"></small></div>
+        <div class="grp-stat"><b data-i18n>Average speed</b><span id="gs-avg">–</span><small>rpm</small></div>
+        <div class="grp-stat"><b data-i18n>Lowest – highest</b><span id="gs-range">–</span><small>rpm</small></div>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <label class="switch"><input type="checkbox" id="grp-auto" checked> <span data-i18n>Auto refresh</span></label>
+      <button id="grp-refresh" data-i18n>Refresh now</button>
+      <span id="grp-status" class="muted"></span>
+    </div>
+    <div class="panel grp-table-wrap">
+      <table class="data grp-table" id="grp-table">
+        <thead></thead>
+        <tbody></tbody>
+      </table>
+    </div>
   </section>
 
   <!-- ============ RUNS ============ -->
@@ -214,6 +254,49 @@
       <p class="muted" style="margin-top:0" data-i18n>Digital modules only report their channel count and direction, not their article number. Choose which part number the node graphic shows for each kind.</p>
       <div class="parts-grid" id="parts-grid"></div>
     </div>
+    <div class="panel">
+      <h3 data-i18n>Group mode</h3>
+      <p class="muted" style="margin-top:0" data-i18n>The Group page reads every fan in the fleet and sends one master fan speed to channel 1 of the 0–10 V output module of every node.</p>
+      <div class="setup-grid">
+        <label data-i18n>Group page</label>
+        <label class="switch"><input type="checkbox" id="set-grp-enabled"> <span data-i18n>On (show the Group tab and allow the master fan speed)</span></label>
+        <label for="set-grp-refresh" data-i18n>Fan speed refresh</label>
+        <div class="toolbar" style="margin:0">
+          <select id="set-grp-refresh">
+            <option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option>
+            <option value="10">10 s</option><option value="15">15 s</option><option value="30">30 s</option><option value="60">60 s</option>
+          </select>
+          <span class="muted" style="font-size:12px" data-i18n>Pause between reads of the whole fleet. With many nodes or slow RS-485, a read can take longer.</span>
+        </div>
+        <label data-i18n>Master command scaling</label>
+        <div>
+          <div class="grp-scale">
+            <span>0 V =</span><input type="number" id="set-grp-r0" min="0" step="1" style="width:110px"><span>rpm</span>
+            <span class="grp-scale-arrow">⟶</span>
+            <span>10 V =</span><input type="number" id="set-grp-r10" min="1" step="1" style="width:110px" placeholder="(volts)" data-i18n-ph><span>rpm</span>
+          </div>
+          <div class="muted" style="font-size:12px;margin-top:6px" data-i18n>With rpm at 10 V set, the master fan speed is entered in rpm and converted to 0–10 V on a straight line. Leave it empty to enter volts.</div>
+        </div>
+        <label data-i18n>Fan Modbus IDs</label>
+        <div>
+          <div class="grp-scale">
+            <span>Fan 1</span><input type="number" id="set-grp-id1" min="1" max="247" step="1" style="width:80px">
+            <span>Fan 2</span><input type="number" id="set-grp-id2" min="1" max="247" step="1" style="width:80px">
+            <span>Fan 3</span><input type="number" id="set-grp-id3" min="1" max="247" step="1" style="width:80px">
+          </div>
+          <div class="muted" style="font-size:12px;margin-top:6px" data-i18n>The three fans on the RS-485 line of every node, read one after another. The 0–10 V output drives all three.</div>
+        </div>
+        <label data-i18n>Speed colors</label>
+        <div>
+          <div class="grp-scale">
+            <span class="grp-dot ok"></span><span data-i18n>in range up to</span><input type="number" id="set-grp-tok" min="0.5" max="100" step="0.5" style="width:80px"><span>%</span>
+            <span class="grp-dot warn"></span><span data-i18n>slightly off up to</span><input type="number" id="set-grp-twarn" min="1" max="100" step="0.5" style="width:80px"><span>%</span>
+            <span class="grp-dot bad"></span><span data-i18n>above: far off</span>
+          </div>
+          <div class="muted" style="font-size:12px;margin-top:6px" data-i18n>Difference between actual speed and setpoint, in % of the fan's max. speed.</div>
+        </div>
+      </div>
+    </div>
     <button id="btn-save-setup" class="primary" data-i18n>Save setup</button>
   </section>
 </main>
@@ -231,6 +314,28 @@
       <button id="btn-run-confirm" value="ok" class="primary" data-i18n>Start test</button>
     </div>
   </form>
+</dialog>
+
+<!-- numeric keypad for the master fan speed -->
+<dialog id="keypad" class="keypad">
+  <div class="kp-title" data-i18n>Master fan speed</div>
+  <div class="kp-display"><span id="kp-value">0</span><small>V</small></div>
+  <div class="kp-sub"><span id="kp-pct">0 %</span> · <span id="kp-hint" data-i18n>Enter 0.0 – 10.0 V</span></div>
+  <div class="kp-presets">
+    <button data-kp-set="0">0 %</button><button data-kp-set="2.5">25 %</button><button data-kp-set="5">50 %</button>
+    <button data-kp-set="7.5">75 %</button><button data-kp-set="10">100 %</button>
+  </div>
+  <div class="kp-grid">
+    <button data-kp="7">7</button><button data-kp="8">8</button><button data-kp="9">9</button>
+    <button data-kp="4">4</button><button data-kp="5">5</button><button data-kp="6">6</button>
+    <button data-kp="1">1</button><button data-kp="2">2</button><button data-kp="3">3</button>
+    <button data-kp=".">.</button><button data-kp="0">0</button><button data-kp="back" aria-label="Backspace">⌫</button>
+  </div>
+  <div class="kp-actions">
+    <button id="kp-cancel" data-i18n>Cancel</button>
+    <button id="kp-clear" data-i18n>Clear</button>
+    <button id="kp-send" class="primary"></button>
+  </div>
 </dialog>
 
 <div id="toast"></div>

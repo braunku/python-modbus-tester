@@ -17,6 +17,13 @@ DEFAULTS = {
     "site_name": "",
     "logo": None,   # file name inside DATA_DIR
     "sim_layout": None,   # module keys of the simulated node; None = built-in default
+    "group_master_volts": None,   # last master fan speed sent from the Group page (0-10 V)
+    # Group page: on/off, how often fan speeds are read, and 0-10 V <-> rpm scaling of the
+    # master command (rpm_at_10v None = the master speed is entered in volts)
+    # fan_ids: Modbus IDs of the three fans on every node, read one after another.
+    # tol_ok_pct / tol_warn_pct: |actual - setpoint| in % of the fan's max. speed for green / yellow.
+    "group": {"enabled": True, "refresh_s": 3, "rpm_at_0v": 0, "rpm_at_10v": None,
+              "fan_ids": [11, 12, 13], "tol_ok_pct": 5, "tol_warn_pct": 15},
     # Digital modules only report "n inputs / n outputs" - which part number to show for them.
     "digital_parts": {
         "DI2": "750-400", "DI4": "750-402", "DI8": "750-430", "DI16": "750-1405",
@@ -30,7 +37,9 @@ def load() -> dict:
     if SETTINGS_PATH.exists():
         try:
             stored = json.loads(SETTINGS_PATH.read_text())
-            s.update({k: v for k, v in stored.items() if k in DEFAULTS})
+            s.update({k: v for k, v in stored.items() if k in DEFAULTS and k != "group"})
+            if isinstance(stored.get("group"), dict):
+                s["group"].update({k: v for k, v in stored["group"].items() if k in DEFAULTS["group"]})
         except (ValueError, OSError):
             pass
     return s
@@ -42,6 +51,47 @@ def save(values: dict) -> dict:
         s["site_name"] = str(values["site_name"] or "")[:80]
     if "digital_parts" in values and isinstance(values["digital_parts"], dict):
         s["digital_parts"] = {str(k)[:10]: str(v)[:20] for k, v in values["digital_parts"].items() if str(v).strip()}
+    if "group" in values and isinstance(values["group"], dict):
+        s["group"] = clean_group({**s["group"], **values["group"]})
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    SETTINGS_PATH.write_text(json.dumps(s, indent=2))
+    return s
+
+
+def clean_group(g: dict) -> dict:
+    """Validate the Group page settings. Raises ValueError with a readable message."""
+    try:
+        refresh = float(3 if g.get("refresh_s") in (None, "") else g["refresh_s"])
+        r0 = float(0 if g.get("rpm_at_0v") in (None, "") else g["rpm_at_0v"])
+        r10 = g.get("rpm_at_10v")
+        r10 = None if r10 in (None, "") else float(r10)
+    except (TypeError, ValueError):
+        raise ValueError("Group settings: refresh and rpm values must be numbers")
+    if not 1 <= refresh <= 60:
+        raise ValueError("Group settings: refresh rate must be 1 … 60 s")
+    if r0 < 0 or (r10 is not None and r10 <= r0):
+        raise ValueError("Group settings: rpm at 10 V must be higher than rpm at 0 V (and not negative)")
+    ids = g.get("fan_ids", DEFAULTS["group"]["fan_ids"])
+    try:
+        ids = [int(i) for i in ids]
+    except (TypeError, ValueError):
+        raise ValueError("Group settings: fan IDs must be whole numbers")
+    if len(ids) != 3 or not all(1 <= i <= 247 for i in ids) or len(set(ids)) != 3:
+        raise ValueError("Group settings: enter three different fan IDs, 1 … 247")
+    try:
+        ok = float(g.get("tol_ok_pct", 5))
+        warn = float(g.get("tol_warn_pct", 15))
+    except (TypeError, ValueError):
+        raise ValueError("Group settings: tolerances must be numbers")
+    if not 0 < ok < warn <= 100:
+        raise ValueError("Group settings: tolerances must be 0 < green < yellow ≤ 100 %")
+    return {"enabled": bool(g.get("enabled", True)), "refresh_s": refresh,
+            "rpm_at_0v": r0, "rpm_at_10v": r10, "fan_ids": ids, "tol_ok_pct": ok, "tol_warn_pct": warn}
+
+
+def set_group_master(volts: float) -> dict:
+    s = load()
+    s["group_master_volts"] = round(float(volts), 3)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     SETTINGS_PATH.write_text(json.dumps(s, indent=2))
     return s

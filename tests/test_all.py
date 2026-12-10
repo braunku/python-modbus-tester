@@ -500,3 +500,56 @@ def test_652_handshake_timeout_reinitializes():
         m.read_input_registers(1, 0xD010, 1)
     assert "S0=0x" in str(e.value) and "24 byte PI" in str(e.value)
     assert c.inits == 2          # the retry started over with IR instead of staying stuck
+
+
+# ------------------------------------------------------------------ Group page
+
+def test_group_status_master_and_settings():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app import storage as st
+    for n in st.list_nodes():
+        st.delete_node(n["id"])
+    st.add_node("G1", "simulate")
+    st.add_node("G2", "simulate3")              # fan 2 does not answer
+    st.add_node("G3", "10.255.255.1:5999")      # offline
+    with TestClient(app) as client:
+        r = client.get("/api/group/status")
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert [f["id"] for f in d["fans"]] == [11, 12, 13] and d["settings"]["enabled"] is True
+        g1, g2, g3 = d["nodes"]
+        assert g1["online"] and g1["master"]["part"] == "750-559"
+        assert all(f["rpm"] is not None and f["max_rpm"] == 3000 for f in g1["fans"])
+        assert [f["slave"] for f in g1["fans"]] == [11, 12, 13]
+        assert g2["online"] and g2["fans"][1]["rpm"] is None and g2["fans"][1]["error"]
+        assert g2["fans"][0]["rpm"] is not None
+        assert not g3["online"] and g3["error"]
+
+        r = client.post("/api/group/master", json={"volts": 5.0}).json()
+        assert (r["ok"], r["total"]) == (2, 3)
+        assert {x["address"]: x["ok"] for x in r["results"]}["10.255.255.1:5999"] is False
+        d = client.get("/api/group/status").json()
+        assert d["master_volts"] == 5.0
+        assert abs(d["nodes"][0]["master"]["volts"] - 5.0) < 0.01
+        assert client.post("/api/group/master", json={"volts": 10.5}).status_code == 400
+
+        # Setup: rpm scaling, refresh, and turning Group mode off
+        r = client.put("/api/settings", json={"group": {"rpm_at_0v": 0, "rpm_at_10v": 3000, "refresh_s": 5}})
+        assert r.status_code == 200 and r.json()["group"]["rpm_at_10v"] == 3000
+        assert client.put("/api/settings", json={"group": {"rpm_at_0v": 500, "rpm_at_10v": 100}}).status_code == 400
+        assert client.put("/api/settings", json={"group": {"refresh_s": 0}}).status_code == 400
+        for bad in ({"fan_ids": [11, 11, 13]}, {"fan_ids": [11, 12]}, {"fan_ids": [0, 12, 13]},
+                    {"tol_ok_pct": 20, "tol_warn_pct": 10}):
+            assert client.put("/api/settings", json={"group": bad}).status_code == 400, bad
+        r = client.put("/api/settings", json={"group": {"fan_ids": [21, 22, 23], "tol_ok_pct": 3}})
+        assert r.json()["group"]["fan_ids"] == [21, 22, 23] and r.json()["group"]["tol_warn_pct"] == 15
+        client.put("/api/settings", json={"group": {"fan_ids": [11, 12, 13]}})
+        client.put("/api/settings", json={"group": {"enabled": False}})
+        assert client.get("/api/group/status").status_code == 403
+        assert client.post("/api/group/master", json={"volts": 1}).status_code == 403
+        client.put("/api/settings", json={"group": {"enabled": True}})
+        assert client.get("/api/settings").json()["group"]["refresh_s"] == 5   # other values kept
+        client.post("/api/group/master", json={"volts": 0})
+    for n in st.list_nodes():
+        st.delete_node(n["id"])

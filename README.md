@@ -129,6 +129,22 @@ Test steps per node (order and selection set by `steps` in the profile):
 **Safety:** a test run switches real outputs and starts fans. The UI asks for
 confirmation first. Make sure the equipment is safe to operate before starting.
 
+## Group page: all fans, one master speed
+
+The **Group** tab reads every node in the fleet and shows one row per node: online/offline (the IP address turns
+green or red), the read-back of channel 1 of the node's 0–10 V output module, and the actual speed of its three fans.
+The fans are read one after another over the node's 750-652 with the speed-only ebm-papst model.
+
+* **Master fan speed:** tap the big number to open the keypad. The value is written to channel 1 of the first
+  0–10 V output module (e.g. 750-559) on every online node; that output drives all three fans. Nodes that are under
+  test are left alone.
+* **Colors:** each fan speed is compared with the setpoint of its node: green = in range, yellow = slightly off,
+  red = far off (difference in % of the fan's max. speed). For 12 s after a new master speed the fans show grey
+  while they ramp.
+* **Setup page → Group mode:** turn the page on/off, the refresh rate (1–60 s), the 0–10 V ↔ rpm scaling of the
+  master command (empty = enter volts), the three fan Modbus IDs (default 11, 12, 13) and the color limits
+  (default 5 % / 15 %).
+
 ## Technical reference
 
 ### 750-362 registers used
