@@ -71,6 +71,19 @@ ebmpapst:
     set_value_source: {register: 0xD028, type: input, kind: enum, name: "Set value source",
                        values: {0: "Analog Ain1", 1: "RS485", 2: "Analog Ain2", 3: "PWM PWMin3"}}
 
+# Speed only: two single-register reads per fan (max. speed, actual speed), nothing else.
+# Use it to bring up the RS-485 link, or where the full read is too slow.
+ebmpapst-simple:
+  manufacturer: ebm-papst
+  name: "ebm-papst EC fan - speed only (simple)"
+  max_regs_per_read: 1
+  speed_point: speed
+  max_speed_point: max_speed
+  points:
+    max_speed: {register: 0xD119, type: holding, name: "Max. speed (100 %)", unit: rpm}
+    speed:     {register: 0xD010, type: input, kind: relative, full_scale: 64000, ref: max_speed,
+                name: "Actual speed", unit: rpm}
+
 # Example of a different make - copy into the profile's fan_models: section and edit.
 generic-example:
   manufacturer: Example

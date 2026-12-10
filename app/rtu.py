@@ -53,6 +53,10 @@ class RtuTimeout(RtuError):
     pass
 
 
+class Rtu652Timeout(RtuTimeout):
+    """The 750-652 itself did not follow the handshake (not a silent slave)."""
+
+
 class RtuExceptionResponse(RtuError):
     def __init__(self, slave, function, code):
         self.slave, self.function, self.code = slave, function, code
@@ -162,7 +166,9 @@ class Wago652Transport:
             if cond(b[0], b[1]):
                 return b
             if time.monotonic() > end:
-                raise RtuTimeout(f"750-652: timeout waiting for {what} (S0=0x{b[0]:02X})")
+                raise Rtu652Timeout(f"750-652: timeout waiting for {what} "
+                                    f"(S0=0x{b[0]:02X} S1=0x{b[1]:02X} C0=0x{self.out[0]:02X} "
+                                    f"C1=0x{self.out[1]:02X}, {self.size} byte PI)")
             time.sleep(self.poll)
 
     def initialize(self, timeout: float = 2.0):
@@ -239,6 +245,11 @@ class Wago652Transport:
                 self.flush_input()
                 self.send(frame, timeout)
                 return self.receive(expected_len, timeout)
+            except Rtu652Timeout:
+                # The handshake is out of step: start over with IR next time instead of
+                # failing every following request at "TA == TR before send".
+                self.initialized = False
+                raise
             except RtuTimeout:
                 raise
             except Exception:

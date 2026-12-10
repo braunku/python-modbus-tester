@@ -459,3 +459,44 @@ def test_scan_corrects_652_size_set_in_profile():
 def test_default_profile_has_no_652_override():
     p = parse_profile(load_profile_text())
     assert "750-652" not in p.module_overrides
+
+
+def test_ebmpapst_simple_model_reads_speed(sim_nodes):
+    c = _client(sim_nodes[0])
+    sc = wago.scan(c, sim_nodes[0])
+    reader = FanReader(RtuMaster(transport_for(c, sc.serial_modules()[0]), timeout=1.0),
+                       load_models()["ebmpapst-simple"])
+    snap = reader.read(1)
+    assert list(snap) == ["max_speed", "speed"]
+    assert snap["max_speed"]["value"] == 3000 and snap["speed"]["error"] is None
+
+
+class _StuckClient:
+    """Fake coupler whose 750-652 acknowledges IR but then never follows TR."""
+    def __init__(self):
+        import threading as _t
+        self.lock = _t.RLock()
+        self.out = [0] * 12
+        self.inits = 0
+
+    def read_input_registers(self, addr, n):
+        s0 = 0x04 if self.out[0] & 0x04 else 0x00         # IA follows IR, TA never follows TR
+        return ([s0] + [0] * 11)[:n]
+
+    def write_single_register(self, addr, v):
+        self.out[0] = v
+
+    def write_multiple_registers(self, addr, vals):
+        if vals[0] & 0x04:
+            self.inits += 1
+        self.out[:len(vals)] = vals
+
+
+def test_652_handshake_timeout_reinitializes():
+    from app.rtu import Rtu652Timeout, Wago652Transport
+    c = _StuckClient()
+    m = RtuMaster(Wago652Transport(c, 0, 0, 24, poll_interval=0.001), timeout=0.05, retries=1)
+    with pytest.raises(Rtu652Timeout) as e:
+        m.read_input_registers(1, 0xD010, 1)
+    assert "S0=0x" in str(e.value) and "24 byte PI" in str(e.value)
+    assert c.inits == 2          # the retry started over with IR instead of staying stuck
