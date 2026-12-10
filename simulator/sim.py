@@ -173,14 +173,15 @@ def key_to_code(key: str) -> int:
 
 
 class Node:
-    def __init__(self, index: int, layout=None, fan_ao=None):
+    def __init__(self, index: int, layout=None, fan_ao=None, serial_bytes: int = 48):
         self.index = index
         self.faults = FAULTS.get(index, {})
         layout = list(layout or LAYOUT)
         if self.faults.get("layout_swap") and len(layout) >= 6:
             layout[3], layout[5] = layout[5], layout[3]
         self.codes = layout
-        self.modules = [decode_module(i + 1, c) for i, c in enumerate(layout)]
+        ov = {} if serial_bytes == 48 else {"750-652": {"in_words": serial_bytes // 2, "out_words": serial_bytes // 2}}
+        self.modules = [decode_module(i + 1, c, ov) for i, c in enumerate(layout)]
         self.img = build_process_image(self.modules)
         self.inp = [0] * max(1, self.img["total_in_words"])
         self.out = [0] * max(1, self.img["total_out_words"])

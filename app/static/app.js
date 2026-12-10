@@ -218,7 +218,8 @@ function renderScan(sc) {
       <div><b>${t("Coupler status")}</b><span id="cpl-badge"></span></div>
     </div>
     <div id="cpl-status"></div>
-    ${sc.warnings.filter(w => !w.startsWith("Coupler I/O LED")).length ? `<ul class="warnings">${sc.warnings.filter(w => !w.startsWith("Coupler I/O LED")).map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}`;
+    ${sc.warnings.filter(w => !w.startsWith("Coupler I/O LED")).length ? `<ul class="warnings">${sc.warnings.filter(w => !w.startsWith("Coupler I/O LED")).map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+    ${(sc.notes || []).length ? `<ul class="muted" style="margin:0 0 12px;padding-left:30px">${sc.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}`;
 
   // rack graphic
   $("#rack").innerHTML = rackHtml(sc);

@@ -386,3 +386,61 @@ def test_750_463_catalog_and_simulated_open_channel():
     assert raws[2] == 1500
     assert channel_diag(raws[2], "rtd_150")["code"] == "wire_break"
     assert all(channel_diag(r, "rtd_150") is None for i, r in enumerate(raws) if i != 2)
+
+
+# ------------------------------------------------- 750-652 size auto-detection
+
+def test_fit_652_size_from_coupler_image():
+    # Reported case: coupler says 448 / 256 bits, catalog (48 byte 652) gives 40 / 28 words
+    layout = [461, 461, 455, 455, 460, 559, 652]
+    mods = [decode_module(i + 1, c) for i, c in enumerate(layout)]
+    img = build_process_image(mods)
+    assert (img["analog_in_words"], img["analog_out_words"]) == (40, 28)
+    assert wago.fit_652_size(mods, 448, 256) == 12                       # 24 byte setting
+    assert wago.fit_652_size(mods, 28, 16) == 12                         # firmware reporting words
+    assert wago.fit_652_size(mods, 40 * 16, 28 * 16) == 24               # 48 byte setting
+    assert wago.fit_652_size(mods, 20 * 16, 8 * 16) == 4                 # 8 byte setting
+    assert wago.fit_652_size(mods, 448, 272) is None                     # in/out disagree
+    assert wago.fit_652_size(mods, 30 * 16, 18 * 16) is None             # 14 words: not a 652 size
+    assert wago.fit_652_size(mods, 448, 256, {"750-652": {"in_words": 24, "out_words": 24}}) is None
+    no_serial = [decode_module(1, 461)]
+    assert wago.fit_652_size(no_serial, 448, 256) is None
+
+
+def _start_sim_node(node):
+    port = _free_port()
+    async def run():
+        await asyncio.gather(sim.ticker([node]), sim.serve_node(node, port))
+
+    threading.Thread(target=lambda: asyncio.new_event_loop().run_until_complete(run()), daemon=True).start()
+    for _ in range(50):
+        try:
+            socket.create_connection(("127.0.0.1", port), 0.2).close()
+            break
+        except OSError:
+            time.sleep(0.1)
+    return f"127.0.0.1:{port}"
+
+
+def test_scan_autodetects_24_byte_652_and_rtu_works():
+    addr = _start_sim_node(sim.Node(0, serial_bytes=24))
+    c = _client(addr)
+    sc = wago.scan(c, addr)
+    assert sc.warnings == []
+    assert len(sc.notes) == 1 and "24 bytes" in sc.notes[0]
+    serial = sc.serial_modules()[0]
+    assert (serial.in_words, serial.out_words, serial.in_word_offset, serial.out_word_offset) == (12, 12, 8, 4)
+    assert sc.image["analog_in_words"] == 20 and sc.image["analog_out_words"] == 16
+    m = RtuMaster(transport_for(c, serial), timeout=1.0)
+    assert m.read_input_registers(2, 0xD000, 1) == [0x0013]
+    assert m.read_holding_registers(3, 0xD119, 1) == [3000]
+
+
+def test_8_byte_652_detected_but_rtu_refused():
+    from app.rtu import RtuError
+    addr = _start_sim_node(sim.Node(0, serial_bytes=8))
+    c = _client(addr)
+    sc = wago.scan(c, addr)
+    assert sc.warnings == [] and "8 bytes" in sc.notes[0]
+    with pytest.raises(RtuError):
+        transport_for(c, sc.serial_modules()[0])

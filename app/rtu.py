@@ -8,7 +8,8 @@ Two layers:
 * ``Wago652Transport`` - moves raw bytes through the 750-652's process image
   using the module's serial-mode handshake.
 
-750-652 process image, serial mode (48 byte setting):
+750-652 process image, serial mode (48 byte setting; the 24 byte setting is the same with
+D0..D21, so messages are sent and received in smaller chunks; the 8 byte setting is not supported):
 
     output (PO):  byte 0 = C0, byte 1 = C1, bytes 2..47 = D0..D45
     input  (PI):  byte 0 = S0, byte 1 = S1, bytes 2..47 = D0..D45
@@ -304,6 +305,9 @@ def transport_for(client: ModbusTcpClient, module, byte_order: str = "low_first"
     key = (module.position, module.in_word_offset, module.out_word_offset, module.in_words, byte_order)
     t = cache.get(key)
     if t is None:
+        if module.in_words * 2 < 24:
+            raise RtuError(f"750-652 #{module.position} uses an {module.in_words * 2} byte process image; "
+                           "RS-485 through the tester needs the 24 or 48 byte setting (WAGO-I/O-CHECK)")
         t = Wago652Transport(client, module.in_word_offset, module.out_word_offset,
                              module.in_words * 2, byte_order)
         cache[key] = t

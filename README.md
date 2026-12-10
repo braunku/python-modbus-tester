@@ -236,8 +236,13 @@ I could not open the 750-362 manual itself, so check these on site:
 1. **750-652 byte order inside a register.** The default is `low_first` (byte 0 = low byte).
    If RTU requests time out but the S0 bits in the Node I/O card look wrong, tick
    **Swap PI byte order**, or set `fans.byte_order: high_first`.
-2. **750-652 mode.** The module must be in serial mode with a 48-byte image, not in data-exchange mode.
-   If it uses a different PI size, set `module_overrides: {"750-652": {in_words: N, out_words: N}}`.
+2. **750-652 mode.** The module must be in serial mode, not in data-exchange mode. The process image
+   can be 24 or 48 bytes. The size is **detected automatically**: if the coupler's analog image sizes
+   (0x1022/0x1023) don't match the module list, the scan works out the 652 size from the difference.
+   It accepts the result only when inputs and outputs agree on an 8, 24 or 48 byte setting, and shows
+   it as a note (not a warning). An 8-byte 652 is detected so the other addresses are right, but RS-485
+   through the tester needs 24 or 48 bytes. To fix the size by hand instead, set
+   `module_overrides: {"750-652": {in_words: N, out_words: N}}`; that turns detection off.
 3. **0x1022/0x1023 units.** Some firmware reports bits and some reports words. Both are
    accepted, and any other value raises a layout warning.
 4. **Fans.** The fan AO assignments in the default profile (AO 7.2–7.4) are examples; set the real ones.

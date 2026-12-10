@@ -133,6 +133,8 @@ class NodeTester:
         sc = self.scan
         for w in sc.warnings:
             self.rec("layout", "process image", WARN, message=w)
+        for n in sc.notes:
+            self.rec("layout", "process image", INFO, message=n)
         exp, act = self.p.expected_layout, sc.layout_keys()
         if not exp:
             self.rec("layout", "K-bus layout", WARN, "", " | ".join(act),

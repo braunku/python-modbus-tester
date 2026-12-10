@@ -29,9 +29,10 @@ COLORS = {KIND_DI: "yellow", KIND_DO: "red", KIND_DIO: "orange", KIND_AI: "green
 
 class NodeScan:
     def __init__(self, address: str, coupler: dict, modules: list[Module], image: dict,
-                 warnings: list[str]):
+                 warnings: list[str], notes: Optional[list[str]] = None):
         self.address, self.coupler, self.modules = address, coupler, modules
         self.image, self.warnings = image, warnings
+        self.notes = notes or []      # informational, e.g. an auto-detected 750-652 size
         self.timestamp = time.time()
 
     def module(self, position: int) -> Module:
@@ -53,7 +54,7 @@ class NodeScan:
             d["color"] = COLORS.get(m.kind, "grey")
             mods.append(d)
         return {"address": self.address, "coupler": self.coupler, "modules": mods,
-                "image": self.image, "warnings": self.warnings, "timestamp": self.timestamp}
+                "image": self.image, "warnings": self.warnings, "notes": self.notes, "timestamp": self.timestamp}
 
 
 def _try(fn, default=None):
@@ -63,8 +64,42 @@ def _try(fn, default=None):
         return default
 
 
+SERIAL_652_SIZES = (4, 12, 24)   # 750-652 process image: 8, 24 or 48 bytes (same size in and out)
+
+
+def _image_matches(raw: int, words: int) -> bool:
+    # The analog sizes are documented in bits on some firmware and words on others.
+    return raw in (words, words * 16)
+
+
+def fit_652_size(modules: list[Module], ai_raw: int, ao_raw: int,
+                 overrides: Optional[dict] = None) -> Optional[int]:
+    """Words per 750-652 that make the module list match the coupler's analog image sizes.
+
+    Only the 750-652s whose size is not set in module_overrides are adjusted. The answer is
+    accepted only if inputs and outputs give the same size and it is a real 652 setting.
+    Returns None if there is no such size (or nothing to adjust).
+    """
+    ov = overrides or {}
+    if any(k in (ov.get("750-652") or ov.get("652") or {}) for k in ("in_words", "out_words")):
+        return None
+    serial = [m for m in modules if m.code == 652]
+    if not serial or any(m.kind == KIND_UNKNOWN for m in modules):
+        return None
+    fixed_in = sum(m.in_words for m in modules if m.code != 652)
+    fixed_out = sum(m.out_words for m in modules if m.code != 652)
+    for unit in (16, 1):
+        if ai_raw % unit or ao_raw % unit:
+            continue
+        d_in, d_out = ai_raw // unit - fixed_in, ao_raw // unit - fixed_out
+        if d_in == d_out and d_in > 0 and d_in % len(serial) == 0 and d_in // len(serial) in SERIAL_652_SIZES:
+            return d_in // len(serial)
+    return None
+
+
 def scan(client: ModbusTcpClient, address: str, overrides: Optional[dict] = None) -> NodeScan:
     warnings: list[str] = []
+    notes: list[str] = []
     with client.lock:
         ids: list[int] = []
         for i, reg in enumerate(REG_MODULE_IDS):
@@ -110,18 +145,33 @@ def scan(client: ModbusTcpClient, address: str, overrides: Optional[dict] = None
                         + ": process-image addresses after them may be wrong. Define them in module_overrides.")
     if cnf:
         ao_raw, ai_raw, do_bits, di_bits = cnf
+        if not (_image_matches(ai_raw, image["analog_in_words"])
+                and _image_matches(ao_raw, image["analog_out_words"])):
+            per = fit_652_size(modules, ai_raw, ao_raw, overrides)
+            if per is not None:
+                serial = [m for m in modules if m.code == 652]
+                old = serial[0].in_words
+                for m in serial:
+                    m.in_words = m.out_words = per
+                    m.description = f"Serial interface RS-232/RS-485 ({per * 2} byte PI, auto-detected)"
+                image = build_process_image(modules)
+                where = ", ".join(f"#{m.position}" for m in serial)
+                note = (f"750-652 {where}: process image size auto-detected as {per * 2} bytes from the "
+                        f"coupler's image size (catalog default {old * 2} bytes).")
+                if per * 2 < 24:
+                    note += " RS-485 fan reading needs the 24 or 48 byte setting (WAGO-I/O-CHECK)."
+                notes.append(note)
         image["coupler_reported"] = {"analog_out": ao_raw, "analog_in": ai_raw,
                                      "digital_out_bits": do_bits, "digital_in_bits": di_bits}
-        # The analog sizes are documented in bits on some firmware and words on others.
         for name, raw, words in (("analog input", ai_raw, image["analog_in_words"]),
                                  ("analog output", ao_raw, image["analog_out_words"])):
-            if raw not in (words, words * 16):
+            if not _image_matches(raw, words):
                 warnings.append(f"Coupler reports {name} image size {raw} but the module list gives "
                                 f"{words} words. Check module sizes (e.g. 750-652 PI size).")
         if do_bits != image["digital_out_bits"] or di_bits != image["digital_in_bits"]:
             warnings.append(f"Coupler digital sizes DI={di_bits}/DO={do_bits} bits differ from "
                             f"module list DI={image['digital_in_bits']}/DO={image['digital_out_bits']}")
-    return NodeScan(address, coupler, modules, image, warnings)
+    return NodeScan(address, coupler, modules, image, warnings, notes)
 
 
 def read_coupler_status(client: ModbusTcpClient) -> Optional[dict]:
