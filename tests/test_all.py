@@ -533,8 +533,14 @@ def test_group_status_master_and_settings():
         r = client.post("/api/group/master", json={"volts": 5.0}).json()
         assert (r["ok"], r["total"]) == (2, 3)
         assert {x["address"]: x["ok"] for x in r["results"]}["10.255.255.1:5999"] is False
-        d = client.get("/api/group/status").json()
-        assert d["master_volts"] == 5.0
+        d = client.get("/api/group/status?fresh=1").json()      # waits for a pass after the write
+        assert d["master_volts"] == 5.0 and d["pass_end"] and d["next_in"] is not None
+        f = d["nodes"][1]["fans"][1]
+        assert f["fail"] >= 2 and d["nodes"][0]["fans"][0]["ok"] >= 2      # read / fail counters
+        assert client.post("/api/group/reset-counters").status_code == 200
+        assert client.post("/api/group/refresh").status_code == 200
+        assert client.get("/api/health").json()["version"]
+        assert "version" in client.get("/api/settings").json()
         assert abs(d["nodes"][0]["master"]["volts"] - 5.0) < 0.01
         assert client.post("/api/group/master", json={"volts": 10.5}).status_code == 400
 
@@ -543,6 +549,7 @@ def test_group_status_master_and_settings():
         assert r.status_code == 200 and r.json()["group"]["rpm_at_10v"] == 3000
         assert client.put("/api/settings", json={"group": {"rpm_at_0v": 500, "rpm_at_10v": 500}}).status_code == 400
         assert client.put("/api/settings", json={"group": {"rpm_at_0v": 500, "rpm_at_10v": -1}}).status_code == 400
+        assert client.put("/api/settings", json={"group": {"rpm_at_0v": 1325, "rpm_at_10v": None}}).status_code == 400
         r = client.put("/api/settings", json={"group": {"rpm_at_0v": 1325, "rpm_at_10v": 0}})   # inverted
         assert r.status_code == 200 and r.json()["group"]["rpm_at_10v"] == 0.0
         assert (r.json()["group"]["rpm_at_0v"], r.json()["group"]["rpm_at_10v"]) == (1325.0, 0.0)
@@ -590,6 +597,7 @@ def test_group_keeps_last_fan_reading_until_hold_expires():
     f2 = r["fans"][1]
     assert f2["stale"] and f2["rpm"] is not None and f2["error"] and f2["age"] >= 0
     assert not r["fans"][0]["stale"] and r["fans"][0]["age"] == 0
+    assert (f2["ok"], f2["fail"]) == (1, 1) and (r["fans"][0]["ok"], r["fans"][0]["fail"]) == (2, 0)
     r = run(0)                                                # hold time over -> no answer
     assert r["fans"][1]["rpm"] is None and not r["fans"][1]["stale"]
 

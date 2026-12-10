@@ -5,6 +5,7 @@ import csv
 import html
 import io
 import ipaddress
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -366,22 +367,56 @@ def _group_scan(address: str) -> wago.NodeScan:
     return sc
 
 
-@app.get("/api/group/status")
-def group_status():
-    if not site.load()["group"]["enabled"]:
-        raise HTTPException(403, "Group mode is turned off (Setup page)")
+def _group_pass() -> dict:
+    """One background read of the whole fleet (runs in the poller thread)."""
     p = prof.load_profile()
-    try:
-        model = load_models(p.fan_models)[group.SIMPLE_MODEL]
-    except Exception as e:
-        raise HTTPException(400, f"Fan model definitions invalid: {e}")
+    model = load_models(p.fan_models)[group.SIMPLE_MODEL]
     gs = site.load()["group"]
     nodes = group.status(storage.list_nodes(), p, model, _group_scan, lambda a: _scans.pop(a, None),
                          pool, set(runs.busy_nodes), gs["fan_ids"], gs["fan_hold_s"], gs["fan_delay_s"])
-    return {"nodes": nodes, "master_volts": site.load().get("group_master_volts"),
-            "fans": [{"name": f"Fan {i + 1}", "id": sid} for i, sid in enumerate(gs["fan_ids"])],
-            "settings": gs,
-            "timestamp": time.time()}
+    return {"nodes": nodes, "pass_end": time.time(),
+            "fans": [{"name": f"Fan {i + 1}", "id": sid} for i, sid in enumerate(gs["fan_ids"])]}
+
+
+group_poller = group.GroupPoller(_group_pass, lambda: site.load()["group"])
+
+
+def _group_enabled():
+    if not site.load()["group"]["enabled"]:
+        raise HTTPException(403, "Group mode is turned off (Setup page)")
+
+
+@app.get("/api/group/status")
+def group_status(fresh: bool = False):
+    """Latest background reading. fresh=1 waits for a pass that starts after this request."""
+    _group_enabled()
+    group_poller.touch()
+    if fresh:
+        group_poller.wait_fresh()
+    elif group_poller.snapshot is None:
+        group_poller.wait_first()
+    gs = site.load()["group"]
+    snap = group_poller.snapshot or {"nodes": [], "pass_end": None,
+                                     "fans": [{"name": f"Fan {i + 1}", "id": sid} for i, sid in enumerate(gs["fan_ids"])]}
+    now = time.time()
+    nxt = group_poller.next_at
+    return {**snap, "master_volts": site.load().get("group_master_volts"), "settings": gs,
+            "timestamp": now, "reading": group_poller.running, "error": group_poller.last_error,
+            "next_in": None if nxt is None or group_poller.running else round(max(0.0, nxt - now), 1)}
+
+
+@app.post("/api/group/refresh")
+def group_refresh():
+    _group_enabled()
+    group_poller.touch()
+    group_poller.refresh()
+    return {"ok": True}
+
+
+@app.post("/api/group/reset-counters")
+def group_reset_counters():
+    group.reset_counters()
+    return {"ok": True}
 
 
 class MasterIn(BaseModel):
@@ -397,6 +432,7 @@ def group_master(body: MasterIn):
     results = group.write_master(storage.list_nodes(), body.volts, _group_scan,
                                  lambda a: _scans.pop(a, None), pool, set(runs.busy_nodes))
     site.set_group_master(body.volts)
+    group_poller.refresh()                # read the fans again with the new setpoint
     return {"volts": round(body.volts, 3), "results": results,
             "ok": sum(1 for r in results if r["ok"]), "total": len(results)}
 
@@ -657,6 +693,7 @@ def sim_reset():
 def settings_get():
     s = site.load()
     s["has_logo"] = site.logo_path() is not None
+    s["version"] = APP_VERSION
     return s
 
 
@@ -706,9 +743,21 @@ def logo_get():
 
 # ---- static UI -------------------------------------------------------------
 
+APP_VERSION = os.environ.get("APP_VERSION", "dev")
+
+
 @app.get("/api/health")
 def health():
-    return {"ok": True}
+    return {"ok": True, "version": APP_VERSION}
+
+
+@app.middleware("http")
+async def _no_stale_ui(request, call_next):
+    """Browsers must re-check the page and its scripts after an update (cheap 304 if unchanged)."""
+    resp = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

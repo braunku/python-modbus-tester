@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional
@@ -45,9 +46,15 @@ def volts_to_raw(volts: float, m: Module) -> int:
 
 
 # Last good fan readings, kept across polls: a slow or missed RS-485 answer shows the last value
-# (with its age) instead of "no answer" until it is older than fan_hold_s.
-_last: dict[tuple, dict] = {}      # (address, slave) -> {"rpm", "max_rpm", "t"}
-_max_rpm: dict[tuple, float] = {}  # (address, slave) -> max. speed (read once; it does not change)
+# (with its age) instead of "no answer" until the fan has been failing for longer than fan_hold_s.
+_last: dict[tuple, dict] = {}       # (address, slave) -> {"rpm", "max_rpm", "t"}
+_max_rpm: dict[tuple, float] = {}   # (address, slave) -> max. speed (read once; it does not change)
+_fail_since: dict[tuple, float] = {}  # (address, slave) -> first failed read after the last good one
+_stats: dict[tuple, dict] = {}      # (address, slave) -> {"ok": n, "fail": n} Modbus reads
+
+
+def reset_counters():
+    _stats.clear()
 
 
 def forget_fans(address: str):
@@ -83,19 +90,25 @@ def _fan_speeds(client, sc: wago.NodeScan, profile, model: dict, fan_ids: list[i
     delay_s between them. t_read = time of the value shown (epoch s), for the "seconds since" counter."""
     fans = profile.fans
     out = [{"name": f"Fan {i + 1}", "slave": sid, "rpm": None, "max_rpm": None, "error": None,
-            "stale": False, "age": None, "t_read": None} for i, sid in enumerate(fan_ids)]
+            "stale": False, "age": None, "t_read": None, "ok": 0, "fail": 0} for i, sid in enumerate(fan_ids)]
     if not out:
         return out
 
-    def finish(f, rpm, mx, err):
+    def finish(f, rpm, mx, err, attempted=True):
         key, now = (address, f["slave"]), time.time()
+        st = _stats.setdefault(key, {"ok": 0, "fail": 0})
+        if attempted:
+            st["ok" if rpm is not None else "fail"] += 1
+        f.update(ok=st["ok"], fail=st["fail"])
         if rpm is not None:
             f.update(rpm=rpm, max_rpm=mx, error=None, age=0, t_read=now)
             _last[key] = {"rpm": rpm, "max_rpm": mx, "t": now}
+            _fail_since.pop(key, None)
             return
         f["error"] = err
+        failing_for = now - _fail_since.setdefault(key, now)
         last = _last.get(key)
-        if last and now - last["t"] <= hold_s:          # keep showing the last good value
+        if last and failing_for <= hold_s:              # keep showing the last good value
             f.update(rpm=last["rpm"], max_rpm=last["max_rpm"], stale=True, age=round(now - last["t"], 1),
                      t_read=last["t"])
 
@@ -114,7 +127,7 @@ def _fan_speeds(client, sc: wago.NodeScan, profile, model: dict, fan_ids: list[i
     module_error = None
     for i, f in enumerate(out):
         if module_error:                       # the 652 itself is not answering: don't wait per fan
-            finish(f, None, None, module_error)
+            finish(f, None, None, module_error, attempted=False)
             continue
         if i and delay_s > 0:
             time.sleep(delay_s)                # give the RS-485 line / fans a pause between reads
@@ -187,3 +200,77 @@ def write_master(nodes: list[dict], volts: float, get_scan: Callable, forget: Ca
         return []
     with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(nodes))) as ex:
         return list(ex.map(one, nodes))
+
+
+class GroupPoller:
+    """Reads the whole fleet in the background, one pass every refresh_s, and keeps the result.
+
+    The Group page only fetches the latest snapshot, so switching pages keeps the values and many
+    browsers don't multiply the RS-485 traffic. It reads while the page has been viewed within
+    IDLE_S, then pauses (the snapshot stays).
+    """
+    IDLE_S = 600
+
+    def __init__(self, run_pass: Callable[[], dict], settings: Callable[[], dict]):
+        self.run_pass, self.settings = run_pass, settings
+        self.snapshot: Optional[dict] = None
+        self.viewed = 0.0
+        self.passes = 0
+        self.running = False
+        self.next_at: Optional[float] = None
+        self.last_error: Optional[str] = None
+        self._wake = threading.Event()
+        self._done = threading.Condition()
+        self._lock = threading.Lock()
+        self._thread: Optional[threading.Thread] = None
+
+    def touch(self):
+        self.viewed = time.time()
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._loop, daemon=True, name="group-poller")
+                self._thread.start()
+
+    def refresh(self):
+        """Start the next pass now (after the current one, if one is running)."""
+        self._wake.set()
+
+    def wait_fresh(self, timeout: float = 180):
+        """Block until a pass that started after this call has finished."""
+        with self._done:
+            target = self.passes + (2 if self.running else 1)
+        self.refresh()
+        with self._done:
+            self._done.wait_for(lambda: self.passes >= target, timeout)
+
+    def wait_first(self, timeout: float = 180):
+        with self._done:
+            self._done.wait_for(lambda: self.snapshot is not None or self.passes > 0, timeout)
+
+    def _loop(self):
+        while True:
+            try:
+                g = self.settings()
+            except Exception:
+                g = {"enabled": True, "refresh_s": 10}
+            if not g.get("enabled", True) or time.time() - self.viewed > self.IDLE_S:
+                self.next_at = None
+                self._wake.wait(2)
+                self._wake.clear()
+                continue
+            self._wake.clear()
+            self.running = True
+            try:
+                snap, err = self.run_pass(), None
+            except Exception as e:          # keep the last snapshot, report the error
+                snap, err = None, f"{type(e).__name__}: {e}"
+            self.running = False
+            delay = float(g.get("refresh_s") or 10)
+            with self._done:
+                if snap is not None:
+                    self.snapshot = snap
+                self.last_error = err
+                self.passes += 1
+                self.next_at = time.time() + delay
+                self._done.notify_all()
+            self._wake.wait(delay)

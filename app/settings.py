@@ -74,6 +74,9 @@ def clean_group(g: dict) -> dict:
     # rpm may rise or fall with the voltage (e.g. 0 V = 1325 rpm, 10 V = 0 rpm), but not be flat
     if r0 < 0 or (r10 is not None and (r10 < 0 or r10 == r0)):
         raise ValueError("Group settings: rpm at 0 V and at 10 V must differ and not be negative")
+    if r10 is None and r0:
+        # a half-filled scale would be ignored silently and every fan would grade against volts × max
+        raise ValueError("Group settings: enter the rpm at 10 V as well (e.g. 0 for 0 V = 1325 rpm, 10 V = 0 rpm)")
     ids = g.get("fan_ids", DEFAULTS["group"]["fan_ids"])
     try:
         ids = [int(i) for i in ids]

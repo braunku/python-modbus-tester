@@ -98,7 +98,7 @@ const I18N_DICT = /*DICT*/{
     "Master command scaling": "主命令换算", "(volts)": "（伏）",
     "With rpm at 10 V set, the master fan speed is entered in rpm and converted to 0–10 V on a straight line. Leave it empty to enter volts.": "设置了 10 V 对应的转速后，主风扇转速以 rpm 输入，并按直线换算为 0–10 V。留空则以伏特输入。", "Enter 0.0 – 10.0 V": "输入 0.0 – 10.0 V",
     "Clear": "清除", "Reading all nodes…": "正在读取所有节点…",
-    "Updated {time}": "更新于 {time}", "{n} offline": "{n} 个离线",
+    "{n} offline": "{n} 个离线",
     "{n} not answering": "{n} 个无响应", "IP address": "IP 地址",
     "Output ch 1": "输出通道 1", "No nodes in the fleet. Add them on the Fleet page.": "节点群中没有节点。请在节点群页面添加。",
     "Online": "在线", "Offline": "离线",
@@ -115,7 +115,11 @@ const I18N_DICT = /*DICT*/{
     "Keep last fan reading": "保留最后一次风扇读数", "When a fan read fails or is slow, the last good speed stays in the table (with its age) for up to this long. After that the fan shows \"no answer\". 0 = don't keep.": "风扇读取失败或较慢时，最后一次有效转速（及其时长）会在表格中保留至多这么久。之后显示“无响应”。0 = 不保留。",
     "{n} showing last value": "{n} 个显示上次数值", "Last value, {s} s old – no new reading yet": "上次数值，{s} 秒前 – 尚无新读数",
     "Delay between fans": "风扇之间的延时", "Pause between reading fan 1, 2 and 3 on the same node. Nodes are still read at the same time.": "在同一节点上读取风扇 1、2、3 之间的间隔。各节点仍同时读取。",
-    "Seconds since this fan was last read": "距离上次读取该风扇的秒数"
+    "Seconds since this fan was last read": "距离上次读取该风扇的秒数",
+    "Reset counters": "重置计数器", "Set the read / fail counters of every fan back to 0": "将所有风扇的读取/失败计数器归零",
+    "Version {v}": "版本 {v}", "Reading fans…": "正在读取风扇…",
+    "last pass {a} s ago": "上一轮 {a} 秒前", "Last pass {a} s ago · next in {b} s": "上一轮 {a} 秒前 · {b} 秒后下一轮",
+    "Successful / failed Modbus reads of this fan": "该风扇 Modbus 读取成功/失败次数", "Counters reset": "计数器已重置"
   },
   "de": {
     "Digital input, {n} ch": "Digitaleingang, {n} Kanäle", "Digital output, {n} ch": "Digitalausgang, {n} Kanäle", "Digital I/O, {n} bit": "Digital-E/A, {n} Bit",
@@ -206,7 +210,7 @@ const I18N_DICT = /*DICT*/{
     "Master command scaling": "Skalierung des Master-Befehls", "(volts)": "(Volt)",
     "With rpm at 10 V set, the master fan speed is entered in rpm and converted to 0–10 V on a straight line. Leave it empty to enter volts.": "Ist die Drehzahl bei 10 V gesetzt, wird die Master-Drehzahl in rpm eingegeben und linear in 0–10 V umgerechnet. Leer lassen, um Volt einzugeben.", "Enter 0.0 – 10.0 V": "0,0 – 10,0 V eingeben",
     "Clear": "Löschen", "Reading all nodes…": "Alle Knoten werden gelesen…",
-    "Updated {time}": "Aktualisiert {time}", "{n} offline": "{n} offline",
+    "{n} offline": "{n} offline",
     "{n} not answering": "{n} antworten nicht", "IP address": "IP-Adresse",
     "Output ch 1": "Ausgang K1", "No nodes in the fleet. Add them on the Fleet page.": "Keine Knoten in der Anlage. Auf der Seite Anlage hinzufügen.",
     "Online": "Online", "Offline": "Offline",
@@ -223,7 +227,11 @@ const I18N_DICT = /*DICT*/{
     "Keep last fan reading": "Letzten Lüfterwert halten", "When a fan read fails or is slow, the last good speed stays in the table (with its age) for up to this long. After that the fan shows \"no answer\". 0 = don't keep.": "Schlägt ein Lüfter-Lesevorgang fehl oder ist er langsam, bleibt die letzte gültige Drehzahl (mit ihrem Alter) bis zu dieser Zeit in der Tabelle. Danach zeigt der Lüfter „keine Antwort“. 0 = nicht halten.",
     "{n} showing last value": "{n} zeigen letzten Wert", "Last value, {s} s old – no new reading yet": "Letzter Wert, {s} s alt – noch kein neuer Messwert",
     "Delay between fans": "Pause zwischen Lüftern", "Pause between reading fan 1, 2 and 3 on the same node. Nodes are still read at the same time.": "Pause zwischen dem Lesen von Lüfter 1, 2 und 3 am selben Knoten. Die Knoten werden weiterhin gleichzeitig gelesen.",
-    "Seconds since this fan was last read": "Sekunden seit dem letzten Lesen dieses Lüfters"
+    "Seconds since this fan was last read": "Sekunden seit dem letzten Lesen dieses Lüfters",
+    "Reset counters": "Zähler zurücksetzen", "Set the read / fail counters of every fan back to 0": "Lese-/Fehlerzähler aller Lüfter auf 0 setzen",
+    "Version {v}": "Version {v}", "Reading fans…": "Lüfter werden gelesen…",
+    "last pass {a} s ago": "letzter Durchlauf vor {a} s", "Last pass {a} s ago · next in {b} s": "Letzter Durchlauf vor {a} s · nächster in {b} s",
+    "Successful / failed Modbus reads of this fan": "Erfolgreiche / fehlgeschlagene Modbus-Lesevorgänge dieses Lüfters", "Counters reset": "Zähler zurückgesetzt"
   },
   "es": {
     "Digital input, {n} ch": "Entrada digital, {n} canales", "Digital output, {n} ch": "Salida digital, {n} canales", "Digital I/O, {n} bit": "E/S digital, {n} bits",
@@ -314,7 +322,7 @@ const I18N_DICT = /*DICT*/{
     "Master command scaling": "Escalado del comando maestro", "(volts)": "(voltios)",
     "With rpm at 10 V set, the master fan speed is entered in rpm and converted to 0–10 V on a straight line. Leave it empty to enter volts.": "Si se indica la velocidad a 10 V, la velocidad maestra se introduce en rpm y se convierte linealmente a 0–10 V. Déjelo vacío para introducir voltios.", "Enter 0.0 – 10.0 V": "Introduzca 0,0 – 10,0 V",
     "Clear": "Borrar", "Reading all nodes…": "Leyendo todos los nodos…",
-    "Updated {time}": "Actualizado {time}", "{n} offline": "{n} sin conexión",
+    "{n} offline": "{n} sin conexión",
     "{n} not answering": "{n} sin respuesta", "IP address": "Dirección IP",
     "Output ch 1": "Salida canal 1", "No nodes in the fleet. Add them on the Fleet page.": "No hay nodos en la flota. Añádalos en la página Flota.",
     "Online": "En línea", "Offline": "Sin conexión",
@@ -331,7 +339,11 @@ const I18N_DICT = /*DICT*/{
     "Keep last fan reading": "Mantener la última lectura", "When a fan read fails or is slow, the last good speed stays in the table (with its age) for up to this long. After that the fan shows \"no answer\". 0 = don't keep.": "Si una lectura falla o es lenta, la última velocidad válida (con su antigüedad) se mantiene en la tabla hasta este tiempo. Después el ventilador muestra «sin respuesta». 0 = no mantener.",
     "{n} showing last value": "{n} con el último valor", "Last value, {s} s old – no new reading yet": "Último valor, hace {s} s – aún sin lectura nueva",
     "Delay between fans": "Pausa entre ventiladores", "Pause between reading fan 1, 2 and 3 on the same node. Nodes are still read at the same time.": "Pausa entre la lectura de los ventiladores 1, 2 y 3 del mismo nodo. Los nodos se siguen leyendo a la vez.",
-    "Seconds since this fan was last read": "Segundos desde la última lectura de este ventilador"
+    "Seconds since this fan was last read": "Segundos desde la última lectura de este ventilador",
+    "Reset counters": "Restablecer contadores", "Set the read / fail counters of every fan back to 0": "Poner a 0 los contadores de lecturas / fallos de todos los ventiladores",
+    "Version {v}": "Versión {v}", "Reading fans…": "Leyendo ventiladores…",
+    "last pass {a} s ago": "última pasada hace {a} s", "Last pass {a} s ago · next in {b} s": "Última pasada hace {a} s · siguiente en {b} s",
+    "Successful / failed Modbus reads of this fan": "Lecturas Modbus correctas / fallidas de este ventilador", "Counters reset": "Contadores restablecidos"
   }
 }/*END*/;
 

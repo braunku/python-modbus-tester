@@ -845,6 +845,7 @@ async function loadSettings() {
   if (settings.has_logo) { img.src = "/api/logo?t=" + Date.now(); img.classList.add("show"); }
   else { img.removeAttribute("src"); img.classList.remove("show"); }
   if (settings.site_name) document.title = settings.site_name + " – WAGO " + t("Node Tester");
+  $("#app-version").textContent = t("Version {v}", { v: settings.version || "dev" });
   const on = settings.group ? settings.group.enabled : true;
   $('#tabs button[data-tab="group"]').hidden = !on;
   if (!on && $("#tab-group").classList.contains("active")) showTab("node");
@@ -1035,12 +1036,26 @@ function grpTick() {
     const a = grpAge(+el.dataset.tread);
     if (a != null) el.textContent = `⏱ ${Math.floor(a)} s`;
   });
+  grpStatusLine();
+}
+function grpStatusLine() {
+  const d = grp.data;
+  if (!d) return;
+  const since = (Date.now() - (grp.recvAt || Date.now())) / 1000;
+  const last = d.pass_end ? Math.max(0, Math.floor(d.timestamp - d.pass_end + since)) : null;
+  let txt = d.reading || d.next_in == null
+    ? t("Reading fans…") + (last != null ? " · " + t("last pass {a} s ago", { a: last }) : "")
+    : t("Last pass {a} s ago · next in {b} s", { a: last ?? 0, b: Math.max(0, Math.ceil(d.next_in - since)) });
+  if (d.error) txt = "⚠ " + d.error + " · " + txt;
+  $("#grp-status").textContent = txt;
 }
 
+const GRP_POLL_MS = 2000;        // the page only fetches the server's latest snapshot
 function groupStart() {
   clearInterval(grp.tick);
   grp.tick = setInterval(grpTick, 1000);
-  if (!grp.data) $("#grp-status").textContent = t("Reading all nodes…");
+  if (grp.data) renderGroup();     // show the last values right away when coming back
+  else $("#grp-status").textContent = t("Reading all nodes…");
   groupPoll();
 }
 function groupStop() { clearTimeout(grp.timer); grp.timer = null; clearInterval(grp.tick); grp.tick = null; }
@@ -1050,16 +1065,17 @@ async function groupPoll() {
   if (grp.busy) return;
   grp.busy = true;
   try {
-    grp.data = await api("GET", "/api/group/status");
-    grp.recvAt = Date.now();
-    renderGroup();
-    $("#grp-status").textContent = t("Updated {time}", { time: nowTime() });
+    const d = await api("GET", "/api/group/status");
+    const key = JSON.stringify([d.pass_end, d.master_volts, d.settings]);
+    grp.data = d; grp.recvAt = Date.now();
+    if (key !== grp.renderKey) { grp.renderKey = key; renderGroup(); }
+    grpStatusLine();
   } catch (e) {
     $("#grp-status").textContent = "⚠ " + e.message;
   } finally {
     grp.busy = false;
     if ($("#tab-group").classList.contains("active") && $("#grp-auto").checked)
-      grp.timer = setTimeout(groupPoll, 1000 * (+((grp.data && grp.data.settings) || settings.group || {}).refresh_s || 10));
+      grp.timer = setTimeout(groupPoll, GRP_POLL_MS);
   }
 }
 
@@ -1100,14 +1116,14 @@ function renderGroup() {
     const fanCells = fanNames.map((_, i) => {
       if (!n.online) return `<td class="num muted">–</td>`;
       const f = n.fans[i];
-      if (!f || f.rpm == null) return `<td class="num"><span class="grp-ferr" title="${esc(f && f.error || "")}">⚠ ${t("no answer")}</span></td>`;
+      if (!f || f.rpm == null) return `<td class="num"><div class="grp-rpm"><span class="grp-ferr" title="${esc(f && f.error || "")}">⚠ ${t("no answer")}</span>${f ? grpCounts(f) : ""}</div></td>`;
       const pct = f.max_rpm ? Math.max(0, Math.min(100, f.rpm / f.max_rpm * 100)) : 0;
       const g = grpGrade(n, f);
       let tip = g ? t("Setpoint {sp} rpm · off by {d} rpm ({p} % of max.)", { sp: fmtRpm(g.sp), d: fmtRpm(Math.abs(f.rpm - g.sp)), p: g.pct.toFixed(1) }) : "";
       if (f.stale) tip = t("Last value, {s} s old – no new reading yet", { s: Math.round(f.age) }) + (f.error ? ` (${f.error})` : "") + (tip ? "\n" + tip : "");
       const a = grpAge(f.t_read);
       const age = a == null ? "" : `<small class="grp-age" data-tread="${f.t_read}" title="${esc(t("Seconds since this fan was last read"))}">⏱ ${Math.floor(a)} s</small>`;
-      return `<td class="num"><div class="grp-rpm ${g ? g.cls : ""} ${f.stale ? "stale" : ""}" title="${esc(tip)}"><b>${age}${fmtRpm(f.rpm)}</b><span class="grp-bar"><i style="width:${pct.toFixed(1)}%"></i></span></div></td>`;
+      return `<td class="num"><div class="grp-rpm ${g ? g.cls : ""} ${f.stale ? "stale" : ""}" title="${esc(tip)}"><b>${age}${fmtRpm(f.rpm)}</b><span class="grp-bar"><i style="width:${pct.toFixed(1)}%"></i></span>${grpCounts(f)}</div></td>`;
     }).join("");
     return `<tr class="grp-${state}" title="${esc(n.error || "")}">
       <td><span class="grp-pill ${state}"><i></i>${label}</span></td>
@@ -1127,6 +1143,10 @@ function grpGrade(n, f) {
   const g = (grp.data && grp.data.settings) || settings.group || {};
   if (Date.now() < grp.settleUntil) return { cls: "settle", sp, pct };
   return { cls: pct <= (g.tol_ok_pct ?? 5) ? "ok" : pct <= (g.tol_warn_pct ?? 15) ? "warn" : "bad", sp, pct };
+}
+
+function grpCounts(f) {
+  return `<small class="grp-cnt" title="${esc(t("Successful / failed Modbus reads of this fan"))}">✓ ${f.ok ?? 0} <span class="${f.fail ? "bad" : ""}">✗ ${f.fail ?? 0}</span></small>`;
 }
 
 function renderMasterDisplay(v) {
@@ -1205,7 +1225,17 @@ $("#kp-send").onclick = async () => {
     groupPoll();
   } catch (e) { toast(e.message, true); kpRender(); }
 };
-$("#grp-refresh").onclick = () => groupPoll();
+$("#grp-refresh").onclick = async () => {
+  try { await api("POST", "/api/group/refresh"); } catch (e) { toast(e.message, true); }
+  setTimeout(groupPoll, 300);
+};
+$("#grp-reset").onclick = async () => {
+  try {
+    await api("POST", "/api/group/reset-counters");
+    if (grp.data) { grp.data.nodes.forEach(n => n.fans.forEach(f => { f.ok = 0; f.fail = 0; })); renderGroup(); }
+    toast(t("Counters reset"));
+  } catch (e) { toast(e.message, true); }
+};
 $("#grp-auto").onchange = e => { if (e.target.checked) groupPoll(); else groupStop(); };
 
 const qs = new URLSearchParams(location.search);
