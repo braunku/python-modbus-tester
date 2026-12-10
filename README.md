@@ -60,7 +60,7 @@ the punch list grouped by node, with PDF/CSV downloads.*
 ## Quick start
 
 ```bash
-docker compose up -d --build          # UI on http://<host>:8080
+docker compose up -d --build          # UI on http://<host>:8081
 ```
 
 All data (the profile, node list and run history) lives in the `tester-data` volume, mounted at `/data`.
@@ -98,7 +98,7 @@ still works too, for testing over real TCP.
    and `docker load` it on the target.
 2. The machine needs an IP address on the node network. Modbus TCP uses port 502.
 3. `TZ=America/Chicago docker compose up -d` (use your site's time zone; it is used for report timestamps), then open
-   `http://<machine>:8080`.
+   `http://<machine>:8081`.
 4. In **Setup**, enter the site name and upload the logo.
 
 ## Workflow for the build crew

@@ -5,7 +5,7 @@ services:
     container_name: wago-node-tester
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "8081:8080"
     environment:
       TZ: ${TZ:-UTC}     # time zone for report timestamps, e.g. TZ=America/Chicago
     volumes:
