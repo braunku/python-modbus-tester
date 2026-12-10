@@ -518,7 +518,14 @@ def test_group_status_master_and_settings():
         assert (g["refresh_s"], g["fan_hold_s"], g["fan_delay_s"]) == (10, 300, 3)     # defaults
         assert client.put("/api/settings", json={"group": {"fan_delay_s": 31}}).status_code == 400
         client.put("/api/settings", json={"group": {"fan_delay_s": 0}})                # keep the test fast
-        r = client.get("/api/group/status")
+        assert g["fan_ao"] == [{"module": 6, "channel": c} for c in (1, 2, 3)]          # defaults
+        for bad in ([{"module": 7, "channel": 1}] * 3, [{"module": 7, "channel": 9}] * 3, []):
+            assert client.put("/api/settings", json={"group": {"fan_ao": bad}}).status_code == 400, bad
+        d = client.get("/api/group/status?fresh=1").json()     # simulated module 6 is a 750-455 input
+        assert "not a 0-10 V output" in d["nodes"][0]["outputs"][0]["error"]
+        fan_ao = [{"module": 7, "channel": c} for c in (1, 2, 3)]                       # 750-559 ch 1-3
+        assert client.put("/api/settings", json={"group": {"fan_ao": fan_ao}}).status_code == 200
+        r = client.get("/api/group/status?fresh=1")
         assert r.status_code == 200, r.text
         d = r.json()
         assert [f["id"] for f in d["fans"]] == [11, 12, 13] and d["settings"]["enabled"] is True
@@ -532,6 +539,8 @@ def test_group_status_master_and_settings():
 
         r = client.post("/api/group/master", json={"volts": 5.0}).json()
         assert (r["ok"], r["total"]) == (2, 3)
+        assert [o["channel"] for o in r["results"][0]["outputs"]] == [1, 2, 3]
+        assert all(o["ok"] and abs(o["volts"] - 5.0) < 0.01 for o in r["results"][0]["outputs"])
         assert {x["address"]: x["ok"] for x in r["results"]}["10.255.255.1:5999"] is False
         d = client.get("/api/group/status?fresh=1").json()      # waits for a pass after the write
         assert d["master_volts"] == 5.0 and d["pass_end"] and d["next_in"] is not None
@@ -542,6 +551,7 @@ def test_group_status_master_and_settings():
         assert client.get("/api/health").json()["version"]
         assert "version" in client.get("/api/settings").json()
         assert abs(d["nodes"][0]["master"]["volts"] - 5.0) < 0.01
+        assert [round(o["volts"], 1) for o in d["nodes"][0]["outputs"]] == [5.0, 5.0, 5.0]
         assert client.post("/api/group/master", json={"volts": 10.5}).status_code == 400
 
         # Setup: rpm scaling, refresh, and turning Group mode off
@@ -567,6 +577,7 @@ def test_group_status_master_and_settings():
         client.put("/api/settings", json={"group": {"enabled": True}})
         assert client.get("/api/settings").json()["group"]["refresh_s"] == 5   # other values kept
         client.post("/api/group/master", json={"volts": 0})
+        client.put("/api/settings", json={"group": {"fan_ao": [{"module": 6, "channel": c} for c in (1, 2, 3)]}})
     for n in st.list_nodes():
         st.delete_node(n["id"])
 

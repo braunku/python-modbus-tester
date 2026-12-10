@@ -132,11 +132,11 @@ confirmation first. Make sure the equipment is safe to operate before starting.
 ## Group page: all fans, one master speed
 
 The **Group** tab reads every node in the fleet and shows one row per node: online/offline (the IP address turns
-green or red), the read-back of channel 1 of the node's 0–10 V output module, and the actual speed of its three fans.
+green or red), the read-back of each fan's 0–10 V output, and the actual speed of its three fans.
 The fans are read one after another over the node's 750-652 with the speed-only ebm-papst model.
 
-* **Master fan speed:** tap the big number to open the keypad. The value is written to channel 1 of the first
-  0–10 V output module (e.g. 750-559) on every online node; that output drives all three fans. Nodes that are under
+* **Master fan speed:** tap the big number to open the keypad. The value is written to the 0–10 V output of
+  each fan on every online node (Setup → Fan speed outputs; default module 6, channels 1 / 2 / 3). Nodes that are under
   test are left alone.
 * **Colors:** each fan speed is compared with the setpoint of its node: green = in range, yellow = slightly off,
   red = far off (difference in % of the fan's max. speed). For 12 s after a new master speed the fans show grey

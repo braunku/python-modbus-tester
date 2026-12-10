@@ -26,6 +26,8 @@ DEFAULTS = {
               "fan_ids": [11, 12, 13], "tol_ok_pct": 5, "tol_warn_pct": 15,
               "fan_hold_s": 300,   # keep showing the last good fan reading this long when reads fail
               "fan_delay_s": 3,    # pause between the three fan reads on one node
+              # 0-10 V speed output of each fan: K-bus module position + channel (1-based)
+              "fan_ao": [{"module": 6, "channel": 1}, {"module": 6, "channel": 2}, {"module": 6, "channel": 3}],
               # RTD color scale: green at/below temp_cold (min), red at/above temp_hot (max), gradient between
               "temp_cold": 20, "temp_hot": 60,
               # inlet / outlet temperature of each fan: K-bus module position + channel (1-based)
@@ -110,7 +112,26 @@ def clean_group(g: dict) -> dict:
             "rpm_at_0v": r0, "rpm_at_10v": r10, "fan_ids": ids, "tol_ok_pct": ok, "tol_warn_pct": warn,
             "fan_hold_s": hold, "fan_delay_s": delay,
             "temps": _clean_temps(g.get("temps", DEFAULTS["group"]["temps"])),
+            "fan_ao": _clean_fan_ao(g.get("fan_ao", DEFAULTS["group"]["fan_ao"])),
             **_clean_temp_colors(g)}
+
+
+def _clean_fan_ao(points) -> list[dict]:
+    """0-10 V output of each of the three fans: {"module": 1…64, "channel": 1…8}."""
+    if not isinstance(points, list) or len(points) != 3:
+        raise ValueError("Group settings: enter the 0-10 V output of each of the three fans")
+    out = []
+    for i, pt in enumerate(points):
+        try:
+            mod, ch = int((pt or {}).get("module")), int((pt or {}).get("channel"))
+        except (TypeError, ValueError):
+            raise ValueError(f"Group settings: fan {i + 1} output module / channel must be numbers")
+        if not 1 <= mod <= 64 or not 1 <= ch <= 8:
+            raise ValueError(f"Group settings: fan {i + 1} output: module 1 … 64, channel 1 … 8")
+        out.append({"module": mod, "channel": ch})
+    if len({(p["module"], p["channel"]) for p in out}) != 3:
+        raise ValueError("Group settings: each fan needs its own output channel")
+    return out
 
 
 def _clean_temp_colors(g: dict) -> dict:

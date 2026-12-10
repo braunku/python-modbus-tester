@@ -916,6 +916,10 @@ function renderSetup() {
   $("#set-grp-twarn").value = g.tol_warn_pct ?? 15;
   $("#set-grp-hold").value = g.fan_hold_s ?? 300;
   $("#set-grp-delay").value = g.fan_delay_s ?? 3;
+  (g.fan_ao || [1, 2, 3].map(c => ({ module: 6, channel: c }))).forEach((pt, i) => {
+    $(`#set-grp-ao${i + 1}-m`).value = String(pt.module);
+    $(`#set-grp-ao${i + 1}-c`).value = String(pt.channel);
+  });
   $("#set-grp-tcold").value = g.temp_cold ?? 20;
   $("#set-grp-thot").value = g.temp_hot ?? 60;
   (g.temps || GRP_TEMPS_DEFAULT).forEach((tp, i) => ["in", "out"].forEach(side => {
@@ -951,6 +955,7 @@ $("#btn-save-setup").onclick = async () => {
                     tol_ok_pct: +$("#set-grp-tok").value, tol_warn_pct: +$("#set-grp-twarn").value,
                     fan_hold_s: +($("#set-grp-hold").value || 0), fan_delay_s: +($("#set-grp-delay").value || 0),
                     temp_cold: +$("#set-grp-tcold").value, temp_hot: +$("#set-grp-thot").value,
+                    fan_ao: [1, 2, 3].map(f => ({ module: +$(`#set-grp-ao${f}-m`).value, channel: +$(`#set-grp-ao${f}-c`).value })),
                     temps: [1, 2, 3].map(f => Object.fromEntries(["in", "out"].map(side => [side,
                       { module: +$(`#set-grp-t${f}-${side}-m`).value, channel: +$(`#set-grp-t${f}-${side}-c`).value }]))) };
     await api("PUT", "/api/settings", { site_name: $("#set-site").value, digital_parts, group });
@@ -1139,7 +1144,7 @@ function renderGroup() {
   const online = nodes.filter(n => n.online);
   const fans = online.flatMap(n => n.fans);
   const read = fans.filter(f => f.rpm != null), running = read.filter(f => f.rpm > 50);
-  const graded = online.flatMap(n => n.fans.map(f => grpGrade(n, f))).filter(Boolean);
+  const graded = online.flatMap(n => n.fans.map((f, i) => grpGrade(n, f, i))).filter(Boolean);
   const offSet = graded.filter(g => g.cls === "warn" || g.cls === "bad").length;
   const held = read.filter(f => f.stale).length;
   $("#gs-online").textContent = `${online.length} / ${nodes.length}`;
@@ -1155,7 +1160,7 @@ function renderGroup() {
   $(".grp-stat:nth-child(2)").classList.toggle("bad", fans.length > read.length || graded.some(g => g.cls === "bad"));
 
   $("#grp-table thead").innerHTML = `<tr><th>${t("Status")}</th><th>${t("IP address")}</th><th>${t("Name")}</th>
-    <th class="num">${t("Output ch 1")}</th>${fanNames.map((f, i) => `<th class="num">${esc(t("Fan {n}", { n: i + 1 }))} <small class="muted">ID ${esc(f.id)} · rpm</small></th>`).join("")}</tr>`;
+    <th class="num">${t("Fan outputs")} <small>V</small></th>${fanNames.map((f, i) => `<th class="num">${esc(t("Fan {n}", { n: i + 1 }))} <small class="muted">ID ${esc(f.id)} · rpm</small></th>`).join("")}</tr>`;
   if (!nodes.length) {
     $("#grp-table tbody").innerHTML = `<tr><td colspan="${4 + fanNames.length}" class="grp-empty">${t("No nodes in the fleet. Add them on the Fleet page.")}</td></tr>`;
     return;
@@ -1163,14 +1168,16 @@ function renderGroup() {
   $("#grp-table tbody").innerHTML = nodes.map(n => {
     const state = !n.online ? "off" : n.busy ? "busy" : "on";
     const label = { on: t("Online"), off: t("Offline"), busy: t("Under test") }[state];
-    const out = n.master ? `<span class="grp-volt">${fmtV(n.master.volts)} V</span><small class="muted"> · ${esc(n.master.part)}</small>`
-      : n.online ? `<span class="muted" title="${esc(t("No 0–10 V output module found"))}">–</span>` : "";
+    const out = !n.online ? "" : (n.outputs || []).length ? (n.outputs.map((o, k) => o.volts == null
+        ? `<span class="grp-terr" title="${esc(t("Fan {n}", { n: k + 1 }) + ": " + (o.error || ""))}">⚠</span>`
+        : `<span class="grp-volt" title="${esc(t("Fan {n}", { n: k + 1 }) + " · " + t("module {m} ch {c}", { m: o.module, c: o.channel }) + (o.part ? " · " + o.part : ""))}">${fmtV(o.volts)}</span>`)
+      .join('<span class="muted"> · </span>')) : `<span class="muted">–</span>`;
     const fanCells = fanNames.map((_, i) => {
       if (!n.online) return `<td class="num muted">–</td>`;
       const f = n.fans[i], temps = grpTemps((n.temps || [])[i]);
       if (!f || f.rpm == null) return `<td class="num"><div class="grp-rpm"><span class="grp-ferr" title="${esc(f && f.error || "")}">⚠ ${t("no answer")}</span>${f ? grpCounts(f) : ""}${temps}</div></td>`;
       const pct = f.max_rpm ? Math.max(0, Math.min(100, f.rpm / f.max_rpm * 100)) : 0;
-      const g = grpGrade(n, f);
+      const g = grpGrade(n, f, i);
       let tip = g ? t("Setpoint {sp} rpm · off by {d} rpm ({p} % of max.)", { sp: fmtRpm(g.sp), d: fmtRpm(Math.abs(f.rpm - g.sp)), p: g.pct.toFixed(1) }) : "";
       if (f.stale) tip = t("Last value, {s} s old – no new reading yet", { s: Math.round(f.age) }) + (f.error ? ` (${f.error})` : "") + (tip ? "\n" + tip : "");
       const a = grpAge(f.t_read);
@@ -1185,12 +1192,13 @@ function renderGroup() {
   }).join("");
 }
 
-// setpoint of a fan from the node's own channel 1 read-back; colour by the difference
-function grpGrade(n, f) {
-  if (!n.master || f.rpm == null) return null;
+// setpoint of a fan from the read-back of its own 0-10 V output; colour by the difference
+function grpGrade(n, f, i) {
+  const o = (n.outputs || [])[i];
+  if (!o || o.volts == null || f.rpm == null) return null;
   const sc = grpScale(), max = f.max_rpm || (sc ? sc.hi : 0);
   if (!max) return null;
-  const sp = sc ? voltsToRpm(n.master.volts, sc) : n.master.volts / 10 * max;
+  const sp = sc ? voltsToRpm(o.volts, sc) : o.volts / 10 * max;
   const pct = Math.abs(f.rpm - sp) / max * 100;
   const g = (grp.data && grp.data.settings) || settings.group || {};
   if (Date.now() < grp.settleUntil) return { cls: "settle", sp, pct };

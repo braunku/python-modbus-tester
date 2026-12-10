@@ -23,14 +23,34 @@ MASTER_CHANNEL = 0          # channel 1 of the module (0-based)
 MAX_WORKERS = 25
 
 
+DEFAULT_FAN_AO = [{"module": 6, "channel": 1}, {"module": 6, "channel": 2}, {"module": 6, "channel": 3}]
+
+
+def _is_0_10v(m: Module) -> bool:
+    s = m.scaling or {}
+    return (m.kind == KIND_AO and m.unit == "V" and not s.get("signed") and not s.get("eng_zero")
+            and s.get("eng_full") == 10.0)
+
+
 def master_ao_module(sc: wago.NodeScan) -> Optional[Module]:
     """First 0-10 V analog output module on the node (e.g. 750-559, 750-550)."""
     for m in sc.modules:
-        s = m.scaling or {}
-        if (m.kind == KIND_AO and m.unit == "V" and not s.get("signed") and not s.get("eng_zero")
-                and s.get("eng_full") == 10.0 and m.out_words > MASTER_CHANNEL):
+        if _is_0_10v(m) and m.out_words > MASTER_CHANNEL:
             return m
     return None
+
+
+def fan_output(sc: wago.NodeScan, pt: dict) -> tuple[Module, int]:
+    """The 0-10 V output (module, 0-based channel) of one fan. ValueError with a readable reason."""
+    mod, ch = pt["module"], pt["channel"]
+    m = next((x for x in sc.modules if x.position == mod), None)
+    if m is None:
+        raise ValueError(f"no module {mod} on this node")
+    if not _is_0_10v(m):
+        raise ValueError(f"module {mod} ({m.key}) is not a 0-10 V output")
+    if ch > m.out_words:
+        raise ValueError(f"module {mod} ({m.key}) has no channel {ch}")
+    return m, ch - 1
 
 
 def _full(m: Module) -> int:
@@ -174,18 +194,29 @@ def _temps(client, sc: wago.NodeScan, temps: list[dict]) -> list[dict]:
 
 def status(nodes: list[dict], profile, model: dict, get_scan: Callable, forget: Callable,
            pool, busy: set, fan_ids: list[int], hold_s: float = 300, delay_s: float = 0,
-           temps: Optional[list[dict]] = None) -> list[dict]:
+           temps: Optional[list[dict]] = None, fan_ao: Optional[list[dict]] = None) -> list[dict]:
+    fan_ao = fan_ao or DEFAULT_FAN_AO
+
     def one(n):
         res = {"id": n["id"], "name": n["name"], "address": n["address"], "online": False,
-               "busy": n["id"] in busy, "error": None, "master": None, "fans": [], "temps": []}
+               "busy": n["id"] in busy, "error": None, "master": None, "outputs": [], "fans": [], "temps": []}
         try:
             sc = get_scan(n["address"])
             client = pool.get(n["address"])
-            m = master_ao_module(sc)
-            if m:
-                raw = wago.read_ao(client, m, MASTER_CHANNEL)
-                res["master"] = {"module": m.position, "part": m.key, "raw": raw,
-                                 "volts": raw_to_volts(raw, m)}
+            for pt in fan_ao:                    # read back each fan's 0-10 V output
+                o = {"module": pt["module"], "channel": pt["channel"], "part": None, "raw": None,
+                     "volts": None, "error": None}
+                try:
+                    m, ci = fan_output(sc, pt)
+                except ValueError as e:          # wrong setup for this node, not a comms problem
+                    o["error"] = str(e)
+                else:
+                    raw = wago.read_ao(client, m, ci)
+                    o.update(part=m.key, raw=raw, volts=raw_to_volts(raw, m))
+                res["outputs"].append(o)
+            first = next((o for o in res["outputs"] if o["volts"] is not None), None)
+            if first:
+                res["master"] = first
             else:
                 client.read_holding_registers(wago.REG_CNF_ANALOG_OUT, 1)   # still check it answers
             res["online"] = True
@@ -206,28 +237,45 @@ def status(nodes: list[dict], profile, model: dict, get_scan: Callable, forget: 
 
 
 def write_master(nodes: list[dict], volts: float, get_scan: Callable, forget: Callable,
-                 pool, busy: set) -> list[dict]:
+                 pool, busy: set, fan_ao: Optional[list[dict]] = None) -> list[dict]:
+    """Write the master speed to the 0-10 V output of every fan on every node."""
+    fan_ao = fan_ao or DEFAULT_FAN_AO
+
     def one(n):
-        res = {"id": n["id"], "name": n["name"], "address": n["address"], "ok": False, "error": None}
+        res = {"id": n["id"], "name": n["name"], "address": n["address"], "ok": False, "error": None,
+               "outputs": []}
         if n["id"] in busy:
             res["error"] = "under test - not changed"
             return res
         try:
             sc = get_scan(n["address"])
-            m = master_ao_module(sc)
-            if not m:
-                res["error"] = "no 0-10 V output module"
-                return res
             client = pool.get(n["address"])
-            raw = volts_to_raw(volts, m)
-            wago.write_ao(client, m, MASTER_CHANNEL, raw)
-            back = wago.read_ao(client, m, MASTER_CHANNEL)
-            res.update(ok=back == raw, module=m.position, raw=raw, volts=raw_to_volts(back, m))
-            if back != raw:
-                res["error"] = f"read back {back}, wrote {raw}"
         except (ModbusError, OSError, KeyError, ValueError) as e:
             forget(n["address"])
             res["error"] = str(e)
+            return res
+        errors = []
+        for i, pt in enumerate(fan_ao):
+            o = {"fan": i + 1, "module": pt["module"], "channel": pt["channel"], "ok": False, "error": None}
+            try:
+                m, ci = fan_output(sc, pt)
+                raw = volts_to_raw(volts, m)
+                wago.write_ao(client, m, ci, raw)
+                back = wago.read_ao(client, m, ci)
+                o.update(ok=back == raw, raw=raw, volts=raw_to_volts(back, m))
+                if back != raw:
+                    o["error"] = f"read back {back}, wrote {raw}"
+            except ValueError as e:
+                o["error"] = str(e)
+            except (ModbusError, OSError, KeyError) as e:
+                forget(n["address"])
+                o["error"] = str(e)
+            if o["error"]:
+                errors.append(f"fan {i + 1}: {o['error']}")
+            res["outputs"].append(o)
+        good = [o for o in res["outputs"] if o["ok"]]
+        res.update(ok=len(good) == len(fan_ao), error="; ".join(errors) or None,
+                   volts=good[0]["volts"] if good else None)
         return res
 
     if not nodes:

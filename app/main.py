@@ -48,16 +48,11 @@ def _sim_config():
         fan_ao = {d.slave_id: (d.ao.module, d.ao.channel) for d in devs if d.ao}
     except Exception:
         pass
-    # Group fans (Setup page) hang on channel 1 of the node's 0-10 V output module
+    # Group fans (Setup page): each fan follows its own 0-10 V output
     try:
-        from simulator.sim import LAYOUT
-        from .catalog import decode_module
-        from types import SimpleNamespace
-        mods = [decode_module(i + 1, c) for i, c in enumerate(layout or LAYOUT)]
-        m = group.master_ao_module(SimpleNamespace(modules=mods))
-        if m:
-            for sid in site.load()["group"]["fan_ids"]:
-                fan_ao.setdefault(sid, (m.position, 1))
+        gs = site.load()["group"]
+        for sid, pt in zip(gs["fan_ids"], gs.get("fan_ao") or group.DEFAULT_FAN_AO):
+            fan_ao.setdefault(sid, (pt["module"], pt["channel"]))
     except Exception:
         pass
     return layout, fan_ao or None
@@ -424,7 +419,7 @@ def _group_pass() -> dict:
     gs = site.load()["group"]
     nodes = group.status(storage.list_nodes(), p, model, _group_scan, lambda a: _scans.pop(a, None),
                          pool, set(runs.busy_nodes), gs["fan_ids"], gs["fan_hold_s"], gs["fan_delay_s"],
-                         gs.get("temps"))
+                         gs.get("temps"), gs.get("fan_ao"))
     return {"nodes": nodes, "pass_end": time.time(),
             "fans": [{"name": f"Fan {i + 1}", "id": sid} for i, sid in enumerate(gs["fan_ids"])]}
 
@@ -483,7 +478,8 @@ def group_master(body: MasterIn):
     if not 0.0 <= body.volts <= 10.0:
         raise HTTPException(400, "master fan speed must be 0.0 … 10.0 V")
     results = group.write_master(storage.list_nodes(), body.volts, _group_scan,
-                                 lambda a: _scans.pop(a, None), pool, set(runs.busy_nodes))
+                                 lambda a: _scans.pop(a, None), pool, set(runs.busy_nodes),
+                                 site.load()["group"].get("fan_ao"))
     site.set_group_master(body.volts)
     if group_poller.auto:                 # read the fans again with the new setpoint
         group_poller.refresh()            # (auto refresh off: the page asks for one pass itself)

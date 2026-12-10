@@ -336,3 +336,5 @@ dialog.keypad::backdrop { background: rgba(10, 12, 16, .55); }
 .grp-tgrad { display: inline-block; width: 110px; height: 8px; border-radius: 4px; margin: 0 4px;
   background: linear-gradient(90deg, hsl(120 72% 38%), hsl(60 72% 38%), hsl(0 72% 38%)); }
 .grp-rpm.stale .grp-temp b { opacity: 1; }
+.grp-aosel select { padding: 3px 4px; }
+.grp-aosel span + select { margin-left: 2px; }
