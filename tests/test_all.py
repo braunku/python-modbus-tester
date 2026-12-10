@@ -715,3 +715,67 @@ def test_fleet_reboot_coupler():
             main.runs.busy_nodes.discard(r1["id"])
     for n in st.list_nodes():
         st.delete_node(n["id"])
+
+
+def test_group_poller_goes_quiet_without_auto_refresh():
+    from app.group import GroupPoller
+    calls = []
+
+    def run_pass():
+        calls.append(time.time())
+        time.sleep(0.05)
+        return {"nodes": [], "pass_end": time.time()}
+
+    p = GroupPoller(run_pass, lambda: {"enabled": True, "refresh_s": 0.3})
+    p.touch("a", auto=True)
+    time.sleep(1.0)
+    assert len(calls) >= 3 and p.auto                 # continuous while a browser has auto on
+    p.touch("a", auto=False)                          # the only browser switched auto off
+    time.sleep(0.4)
+    n = len(calls)
+    time.sleep(1.0)
+    assert len(calls) == n and not p.auto and p.next_at is None     # quiet
+    p.wait_fresh(5)                                   # Refresh now: exactly one pass
+    time.sleep(1.0)
+    assert len(calls) == n + 1
+    p.touch("b", auto=True)                           # another browser with auto on: reads again
+    time.sleep(1.0)
+    assert len(calls) >= n + 3
+    p.touch("b", auto=False)
+
+
+def test_group_fan_temperatures():
+    from fastapi.testclient import TestClient
+    from app import main
+    from app import storage as st
+    for n in st.list_nodes():
+        st.delete_node(n["id"])
+    st.add_node("T1", "simulate")
+    with TestClient(main.app) as client:
+        g = client.get("/api/settings").json()["group"]
+        assert g["temps"][0] == {"in": {"module": 2, "channel": 4}, "out": {"module": 2, "channel": 1}}
+        assert g["temps"][2]["in"] == {"module": 3, "channel": 2}
+        assert (g["temp_cold"], g["temp_hot"]) == (20, 60)
+        assert client.put("/api/settings", json={"group": {"temp_cold": 50, "temp_hot": 40}}).status_code == 400
+        for bad in ([], [{"in": {"module": 2, "channel": 9}, "out": None}] * 3,
+                    [{"in": {"module": 65, "channel": 1}, "out": None}] * 3):
+            assert client.put("/api/settings", json={"group": {"temps": bad}}).status_code == 400, bad
+        client.put("/api/settings", json={"group": {"fan_delay_s": 0}})
+        # simulated layout: module 2 is a DI8 -> clear error; modules 4/5 are 750-461 RTD inputs
+        d = client.get("/api/group/status?fresh=1").json()
+        t0 = d["nodes"][0]["temps"][0]
+        assert t0["in"]["error"] and "not an analog input" in t0["in"]["error"]
+        temps = [{"in": {"module": 4, "channel": 1}, "out": {"module": 5, "channel": 2}},
+                 {"in": {"module": 4, "channel": 2}, "out": {"module": 0, "channel": 1}},
+                 {"in": {"module": 9, "channel": 1}, "out": {"module": 4, "channel": 3}}]
+        assert client.put("/api/settings", json={"group": {"temps": temps}}).status_code == 200
+        d = client.get("/api/group/status?fresh=1").json()
+        t = d["nodes"][0]["temps"]
+        assert t[0]["in"]["value"] is not None and t[0]["in"]["unit"] == "°C" and not t[0]["in"]["error"]
+        assert t[0]["out"]["value"] is not None
+        assert t[1]["out"] is None                                   # not used
+        assert t[2]["in"]["error"] == "no module 9 on this node"
+        assert "has no channel 3" in t[2]["out"]["error"]             # the 750-461 has 2 channels
+        client.put("/api/settings", json={"group": {"temps": main.site.DEFAULTS["group"]["temps"]}})
+    for n in st.list_nodes():
+        st.delete_node(n["id"])

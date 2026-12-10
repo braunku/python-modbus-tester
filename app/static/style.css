@@ -325,3 +325,14 @@ dialog.keypad::backdrop { background: rgba(10, 12, 16, .55); }
 .grp-rpm.stale .grp-age { color: var(--warn); font-weight: 600; }
 .grp-cnt { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .grp-cnt .bad { color: var(--danger); font-weight: 600; }
+.grp-temp { display: block; font-size: 11.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.grp-rpm .grp-temp b { font-size: 12px; font-weight: 700; color: var(--ink); }
+.grp-tarrow { color: var(--accent); font-weight: 700; padding: 0 2px; }
+.grp-terr { color: var(--danger); cursor: help; }
+.grp-ttable { border-collapse: collapse; }
+.grp-ttable th { font-weight: 600; font-size: 12px; text-align: left; padding: 2px 8px 4px 0; }
+.grp-ttable td { padding: 3px 8px 3px 0; white-space: nowrap; }
+.grp-ttable select { padding: 3px 4px; }
+.grp-tgrad { display: inline-block; width: 110px; height: 8px; border-radius: 4px; margin: 0 4px;
+  background: linear-gradient(90deg, hsl(120 72% 38%), hsl(60 72% 38%), hsl(0 72% 38%)); }
+.grp-rpm.stale .grp-temp b { opacity: 1; }

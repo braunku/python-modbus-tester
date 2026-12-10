@@ -141,11 +141,43 @@ def _fan_speeds(client, sc: wago.NodeScan, profile, model: dict, fan_ids: list[i
     return out
 
 
+def _temps(client, sc: wago.NodeScan, temps: list[dict]) -> list[dict]:
+    """Inlet / outlet temperature per fan from the node's analog input modules."""
+    try:
+        inp, out = wago.read_images(client, sc)
+        mods = {m["position"]: m for m in wago.decode_io(sc, inp, out)}
+        err = None
+    except (ModbusError, OSError) as e:
+        mods, err = {}, str(e)
+    parts = {m.position: m.key for m in sc.modules}
+
+    def point(pt):
+        mod, ch = pt["module"], pt["channel"]
+        r = {"module": mod, "channel": ch, "value": None, "unit": "", "diag": None, "error": None}
+        if not mod:
+            return None
+        if err:
+            r["error"] = err
+        elif mod not in mods:
+            r["error"] = f"no module {mod} on this node"
+        elif "ai" not in mods[mod]:
+            r["error"] = f"module {mod} ({parts.get(mod, '?')}) is not an analog input"
+        elif ch > len(mods[mod]["ai"]):
+            r["error"] = f"module {mod} ({parts.get(mod, '?')}) has no channel {ch}"
+        else:
+            a = mods[mod]["ai"][ch - 1]
+            r.update(value=a["eng"], unit=mods[mod].get("unit") or "", diag=(a["diag"] or {}).get("text"))
+        return r
+
+    return [{"in": point(t["in"]), "out": point(t["out"])} for t in temps]
+
+
 def status(nodes: list[dict], profile, model: dict, get_scan: Callable, forget: Callable,
-           pool, busy: set, fan_ids: list[int], hold_s: float = 300, delay_s: float = 0) -> list[dict]:
+           pool, busy: set, fan_ids: list[int], hold_s: float = 300, delay_s: float = 0,
+           temps: Optional[list[dict]] = None) -> list[dict]:
     def one(n):
         res = {"id": n["id"], "name": n["name"], "address": n["address"], "online": False,
-               "busy": n["id"] in busy, "error": None, "master": None, "fans": []}
+               "busy": n["id"] in busy, "error": None, "master": None, "fans": [], "temps": []}
         try:
             sc = get_scan(n["address"])
             client = pool.get(n["address"])
@@ -163,6 +195,8 @@ def status(nodes: list[dict], profile, model: dict, get_scan: Callable, forget: 
             res["error"] = str(e)
             return res
         res["fans"] = _fan_speeds(client, sc, profile, model, fan_ids, n["address"], hold_s, delay_s)
+        if temps:                          # after the (slow) fan reads, so they are the freshest values
+            res["temps"] = _temps(client, sc, temps)
         return res
 
     if not nodes:
@@ -203,36 +237,55 @@ def write_master(nodes: list[dict], volts: float, get_scan: Callable, forget: Ca
 
 
 class GroupPoller:
-    """Reads the whole fleet in the background, one pass every refresh_s, and keeps the result.
+    """Reads the whole fleet in the background and keeps the result.
 
     The Group page only fetches the latest snapshot, so switching pages keeps the values and many
-    browsers don't multiply the RS-485 traffic. It reads while the page has been viewed within
-    IDLE_S, then pauses (the snapshot stays).
+    browsers don't multiply the RS-485 traffic. It reads continuously (one pass every refresh_s)
+    only while at least one browser with "Auto refresh" on has asked within IDLE_S. Otherwise it is
+    quiet, and refresh() (Refresh now, a new master speed) runs exactly one pass.
     """
     IDLE_S = 600
 
     def __init__(self, run_pass: Callable[[], dict], settings: Callable[[], dict]):
         self.run_pass, self.settings = run_pass, settings
         self.snapshot: Optional[dict] = None
-        self.viewed = 0.0
+        self.viewers: dict[str, tuple[float, bool]] = {}    # browser id -> (last request, auto on)
         self.passes = 0
         self.running = False
         self.next_at: Optional[float] = None
         self.last_error: Optional[str] = None
+        self._once = False
         self._wake = threading.Event()
         self._done = threading.Condition()
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
 
-    def touch(self):
-        self.viewed = time.time()
+    def touch(self, client: str = "", auto: bool = True):
+        """A browser asked for the snapshot; auto=False takes it out of continuous reading."""
+        now = time.time()
+        with self._lock:
+            self.viewers[client] = (now, auto)
+            for k in [k for k, (t, _a) in self.viewers.items() if now - t > self.IDLE_S]:
+                self.viewers.pop(k)
+        self._start()
+        self._wake.set()            # re-evaluate (e.g. go quiet at once when auto was switched off)
+
+    @property
+    def auto(self) -> bool:
+        now = time.time()
+        with self._lock:
+            return any(a and now - t <= self.IDLE_S for t, a in self.viewers.values())
+
+    def _start(self):
         with self._lock:
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(target=self._loop, daemon=True, name="group-poller")
                 self._thread.start()
 
     def refresh(self):
-        """Start the next pass now (after the current one, if one is running)."""
+        """Run one pass now (after the current one, if one is running)."""
+        self._once = True
+        self._start()
         self._wake.set()
 
     def wait_fresh(self, timeout: float = 180):
@@ -244,6 +297,8 @@ class GroupPoller:
             self._done.wait_for(lambda: self.passes >= target, timeout)
 
     def wait_first(self, timeout: float = 180):
+        if self.snapshot is None and not self.running:
+            self.refresh()
         with self._done:
             self._done.wait_for(lambda: self.snapshot is not None or self.passes > 0, timeout)
 
@@ -253,11 +308,12 @@ class GroupPoller:
                 g = self.settings()
             except Exception:
                 g = {"enabled": True, "refresh_s": 10}
-            if not g.get("enabled", True) or time.time() - self.viewed > self.IDLE_S:
+            if not g.get("enabled", True) or not (self._once or self.auto):
                 self.next_at = None
-                self._wake.wait(2)
+                self._wake.wait(5)
                 self._wake.clear()
                 continue
+            self._once = False
             self._wake.clear()
             self.running = True
             try:
@@ -271,6 +327,13 @@ class GroupPoller:
                     self.snapshot = snap
                 self.last_error = err
                 self.passes += 1
-                self.next_at = time.time() + delay
+                self.next_at = time.time() + delay if self.auto else None
                 self._done.notify_all()
-            self._wake.wait(delay)
+            # wait for the next pass; touch() wakes us early only to re-check (quiet / once)
+            end = time.time() + delay
+            while time.time() < end and not self._once:
+                self._wake.wait(max(0.0, end - time.time()))
+                self._wake.clear()
+                if not self.auto:
+                    self.next_at = None
+                    break

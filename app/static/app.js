@@ -916,6 +916,13 @@ function renderSetup() {
   $("#set-grp-twarn").value = g.tol_warn_pct ?? 15;
   $("#set-grp-hold").value = g.fan_hold_s ?? 300;
   $("#set-grp-delay").value = g.fan_delay_s ?? 3;
+  $("#set-grp-tcold").value = g.temp_cold ?? 20;
+  $("#set-grp-thot").value = g.temp_hot ?? 60;
+  (g.temps || GRP_TEMPS_DEFAULT).forEach((tp, i) => ["in", "out"].forEach(side => {
+    const pt = (tp && tp[side]) || {};
+    $(`#set-grp-t${i + 1}-${side}-m`).value = String(pt.module ?? 0);
+    $(`#set-grp-t${i + 1}-${side}-c`).value = String(pt.channel ?? 1);
+  }));
 }
 $("#logo-file").onchange = e => {
   const f = e.target.files[0];
@@ -942,7 +949,10 @@ $("#btn-save-setup").onclick = async () => {
                     rpm_at_0v: +($("#set-grp-r0").value || 0), rpm_at_10v: r10 === "" ? null : +r10,
                     fan_ids: [1, 2, 3].map(i => +$("#set-grp-id" + i).value),
                     tol_ok_pct: +$("#set-grp-tok").value, tol_warn_pct: +$("#set-grp-twarn").value,
-                    fan_hold_s: +($("#set-grp-hold").value || 0), fan_delay_s: +($("#set-grp-delay").value || 0) };
+                    fan_hold_s: +($("#set-grp-hold").value || 0), fan_delay_s: +($("#set-grp-delay").value || 0),
+                    temp_cold: +$("#set-grp-tcold").value, temp_hot: +$("#set-grp-thot").value,
+                    temps: [1, 2, 3].map(f => Object.fromEntries(["in", "out"].map(side => [side,
+                      { module: +$(`#set-grp-t${f}-${side}-m`).value, channel: +$(`#set-grp-t${f}-${side}-c`).value }]))) };
     await api("PUT", "/api/settings", { site_name: $("#set-site").value, digital_parts, group });
     await loadSettings(); renderSetup();
     if (node.scan) $("#rack").innerHTML = rackHtml(node.scan), renderScan(node.scan);
@@ -1078,9 +1088,12 @@ function grpStatusLine() {
   if (!d) return;
   const since = (Date.now() - (grp.recvAt || Date.now())) / 1000;
   const last = d.pass_end ? Math.max(0, Math.floor(d.timestamp - d.pass_end + since)) : null;
-  let txt = d.reading || d.next_in == null
+  const auto = $("#grp-auto").checked;
+  let txt = grp.manual || (auto && (d.reading || d.next_in == null))
     ? t("Reading fans…") + (last != null ? " · " + t("last pass {a} s ago", { a: last }) : "")
-    : t("Last pass {a} s ago · next in {b} s", { a: last ?? 0, b: Math.max(0, Math.ceil(d.next_in - since)) });
+    : !auto
+      ? t("Auto refresh off") + (last != null ? " · " + t("last pass {a} s ago", { a: last }) : "")
+      : t("Last pass {a} s ago · next in {b} s", { a: last ?? 0, b: Math.max(0, Math.ceil(d.next_in - since)) });
   if (d.error) txt = "⚠ " + d.error + " · " + txt;
   $("#grp-status").textContent = txt;
 }
@@ -1095,12 +1108,16 @@ function groupStart() {
 }
 function groupStop() { clearTimeout(grp.timer); grp.timer = null; clearInterval(grp.tick); grp.tick = null; }
 
-async function groupPoll() {
+// this browser's id: the server reads continuously only while some browser has Auto refresh on
+grp.client = Math.random().toString(36).slice(2, 12);
+const grpQuery = (extra = "") => `/api/group/status?client=${grp.client}&auto=${$("#grp-auto").checked ? 1 : 0}${extra}`;
+
+async function groupPoll(fresh = false) {
   clearTimeout(grp.timer); grp.timer = null;
   if (grp.busy) return;
   grp.busy = true;
   try {
-    const d = await api("GET", "/api/group/status");
+    const d = await api("GET", grpQuery(fresh ? "&fresh=1" : ""));
     const key = JSON.stringify([d.pass_end, d.master_volts, d.settings]);
     grp.data = d; grp.recvAt = Date.now();
     if (key !== grp.renderKey) { grp.renderKey = key; renderGroup(); }
@@ -1150,15 +1167,15 @@ function renderGroup() {
       : n.online ? `<span class="muted" title="${esc(t("No 0–10 V output module found"))}">–</span>` : "";
     const fanCells = fanNames.map((_, i) => {
       if (!n.online) return `<td class="num muted">–</td>`;
-      const f = n.fans[i];
-      if (!f || f.rpm == null) return `<td class="num"><div class="grp-rpm"><span class="grp-ferr" title="${esc(f && f.error || "")}">⚠ ${t("no answer")}</span>${f ? grpCounts(f) : ""}</div></td>`;
+      const f = n.fans[i], temps = grpTemps((n.temps || [])[i]);
+      if (!f || f.rpm == null) return `<td class="num"><div class="grp-rpm"><span class="grp-ferr" title="${esc(f && f.error || "")}">⚠ ${t("no answer")}</span>${f ? grpCounts(f) : ""}${temps}</div></td>`;
       const pct = f.max_rpm ? Math.max(0, Math.min(100, f.rpm / f.max_rpm * 100)) : 0;
       const g = grpGrade(n, f);
       let tip = g ? t("Setpoint {sp} rpm · off by {d} rpm ({p} % of max.)", { sp: fmtRpm(g.sp), d: fmtRpm(Math.abs(f.rpm - g.sp)), p: g.pct.toFixed(1) }) : "";
       if (f.stale) tip = t("Last value, {s} s old – no new reading yet", { s: Math.round(f.age) }) + (f.error ? ` (${f.error})` : "") + (tip ? "\n" + tip : "");
       const a = grpAge(f.t_read);
       const age = a == null ? "" : `<small class="grp-age" data-tread="${f.t_read}" title="${esc(t("Seconds since this fan was last read"))}">⏱ ${Math.floor(a)} s</small>`;
-      return `<td class="num"><div class="grp-rpm ${g ? g.cls : ""} ${f.stale ? "stale" : ""}" title="${esc(tip)}"><b>${age}${fmtRpm(f.rpm)}</b><span class="grp-bar"><i style="width:${pct.toFixed(1)}%"></i></span>${grpCounts(f)}</div></td>`;
+      return `<td class="num"><div class="grp-rpm ${g ? g.cls : ""} ${f.stale ? "stale" : ""}" title="${esc(tip)}"><b>${age}${fmtRpm(f.rpm)}</b><span class="grp-bar"><i style="width:${pct.toFixed(1)}%"></i></span>${grpCounts(f)}${temps}</div></td>`;
     }).join("");
     return `<tr class="grp-${state}" title="${esc(n.error || "")}">
       <td><span class="grp-pill ${state}"><i></i>${label}</span></td>
@@ -1178,6 +1195,35 @@ function grpGrade(n, f) {
   const g = (grp.data && grp.data.settings) || settings.group || {};
   if (Date.now() < grp.settleUntil) return { cls: "settle", sp, pct };
   return { cls: pct <= (g.tol_ok_pct ?? 5) ? "ok" : pct <= (g.tol_warn_pct ?? 15) ? "warn" : "bad", sp, pct };
+}
+
+const GRP_TEMPS_DEFAULT = [{ in: { module: 2, channel: 4 }, out: { module: 2, channel: 1 } },
+                           { in: { module: 3, channel: 1 }, out: { module: 2, channel: 2 } },
+                           { in: { module: 3, channel: 2 }, out: { module: 2, channel: 3 } }];
+// "inlet → outlet" temperature line of one fan cell
+function grpTemps(tp) {
+  if (!tp || (!tp.in && !tp.out)) return "";
+  const one = (pt, name) => {
+    if (!pt) return { html: `<span class="muted">–</span>`, tip: `${name}: ${t("not used")}` };
+    const where = t("module {m} ch {c}", { m: pt.module, c: pt.channel });
+    if (pt.error) return { html: `<span class="grp-terr">⚠</span>`, tip: `${name} (${where}): ${pt.error}` };
+    if (pt.diag) return { html: `<span class="grp-terr">⚠</span>`, tip: `${name} (${where}): ${t(pt.diag)}` };
+    if (pt.value == null) return { html: `<span class="muted">?</span>`, tip: `${name} (${where})` };
+    const v = `${pt.value.toFixed(1)}${pt.unit === "°C" ? "°" : ""}`;
+    return { html: `<b style="color:${grpTempColor(pt.value)}">${v}</b>`, tip: `${name} (${where}): ${pt.value.toFixed(1)} ${pt.unit}` };
+  };
+  const a = one(tp.in, t("Inlet")), b = one(tp.out, t("Outlet"));
+  const dt = tp.in && tp.out && tp.in.value != null && tp.out.value != null && !tp.in.error && !tp.out.error && !tp.in.diag && !tp.out.diag
+    ? `\nΔT ${(tp.out.value - tp.in.value).toFixed(1)} ${tp.out.unit}` : "";
+  const unit = (tp.out && tp.out.unit) || (tp.in && tp.in.unit) || "";
+  return `<small class="grp-temp" title="${esc(a.tip + "\n" + b.tip + dt)}">🌡 ${a.html} <span class="grp-tarrow">→</span> ${b.html}${unit && unit !== "°C" ? " " + esc(unit) : ""}</small>`;
+}
+// green (cool) -> yellow -> red (hot) between the Setup limits
+function grpTempColor(v) {
+  const g = (grp.data && grp.data.settings) || settings.group || {};
+  const lo = +(g.temp_cold ?? 20), hi = +(g.temp_hot ?? 60);
+  const f = hi > lo ? Math.max(0, Math.min(1, (v - lo) / (hi - lo))) : 0;
+  return `hsl(${Math.round(120 * (1 - f))} 72% 38%)`;
 }
 
 function grpCounts(f) {
@@ -1257,12 +1303,18 @@ $("#kp-send").onclick = async () => {
     if (grp.data) grp.data.master_volts = r.volts;
     grp.settleUntil = Date.now() + GRP_SETTLE_MS;
     renderMasterDisplay(r.volts);
-    groupPoll();
+    if ($("#grp-auto").checked) groupPoll(); else $("#grp-refresh").onclick();
   } catch (e) { toast(e.message, true); kpRender(); }
 };
 $("#grp-refresh").onclick = async () => {
-  try { await api("POST", "/api/group/refresh"); } catch (e) { toast(e.message, true); }
-  setTimeout(groupPoll, 300);
+  if ($("#grp-auto").checked) {
+    try { await api("POST", "/api/group/refresh"); } catch (e) { toast(e.message, true); }
+    return setTimeout(groupPoll, 300);
+  }
+  // auto refresh off: one pass, wait for it, then stay quiet again
+  if (grp.manual) return;
+  grp.manual = true; grpStatusLine();
+  try { await groupPoll(true); } finally { grp.manual = false; grpStatusLine(); }
 };
 $("#grp-reset").onclick = async () => {
   try {
@@ -1271,7 +1323,15 @@ $("#grp-reset").onclick = async () => {
     toast(t("Counters reset"));
   } catch (e) { toast(e.message, true); }
 };
-$("#grp-auto").onchange = e => { if (e.target.checked) groupPoll(); else groupStop(); };
+$("#grp-auto").onchange = e => {
+  localStorage.setItem("grpAuto", e.target.checked ? "1" : "0");
+  clearTimeout(grp.timer); grp.timer = null;
+  if (e.target.checked) return groupPoll();
+  // tell the server this browser no longer wants continuous reading (it goes quiet if no one else does)
+  api("GET", grpQuery()).catch(() => {});
+  grpStatusLine();
+};
+$("#grp-auto").checked = localStorage.getItem("grpAuto") !== "0";
 
 const qs = new URLSearchParams(location.search);
 loadSettings().then(() => { if (localStorage.getItem("tab") === "setup") renderSetup(); });

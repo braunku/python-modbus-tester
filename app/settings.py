@@ -25,7 +25,13 @@ DEFAULTS = {
     "group": {"enabled": True, "refresh_s": 10, "rpm_at_0v": 0, "rpm_at_10v": None,
               "fan_ids": [11, 12, 13], "tol_ok_pct": 5, "tol_warn_pct": 15,
               "fan_hold_s": 300,   # keep showing the last good fan reading this long when reads fail
-              "fan_delay_s": 3},   # pause between the three fan reads on one node
+              "fan_delay_s": 3,    # pause between the three fan reads on one node
+              # RTD color scale: green at/below temp_cold (min), red at/above temp_hot (max), gradient between
+              "temp_cold": 20, "temp_hot": 60,
+              # inlet / outlet temperature of each fan: K-bus module position + channel (1-based)
+              "temps": [{"in": {"module": 2, "channel": 4}, "out": {"module": 2, "channel": 1}},
+                        {"in": {"module": 3, "channel": 1}, "out": {"module": 2, "channel": 2}},
+                        {"in": {"module": 3, "channel": 2}, "out": {"module": 2, "channel": 3}}]},
     # Digital modules only report "n inputs / n outputs" - which part number to show for them.
     "digital_parts": {
         "DI2": "750-400", "DI4": "750-402", "DI8": "750-430", "DI16": "750-1405",
@@ -102,7 +108,41 @@ def clean_group(g: dict) -> dict:
         raise ValueError("Group settings: delay between fans 0 … 30 s")
     return {"enabled": bool(g.get("enabled", True)), "refresh_s": refresh,
             "rpm_at_0v": r0, "rpm_at_10v": r10, "fan_ids": ids, "tol_ok_pct": ok, "tol_warn_pct": warn,
-            "fan_hold_s": hold, "fan_delay_s": delay}
+            "fan_hold_s": hold, "fan_delay_s": delay,
+            "temps": _clean_temps(g.get("temps", DEFAULTS["group"]["temps"])),
+            **_clean_temp_colors(g)}
+
+
+def _clean_temp_colors(g: dict) -> dict:
+    try:
+        cold = float(g.get("temp_cold", 20))
+        hot = float(g.get("temp_hot", 60))
+    except (TypeError, ValueError):
+        raise ValueError("Group settings: temperature color limits must be numbers")
+    if not -50 <= cold < hot <= 200:
+        raise ValueError("Group settings: RTD scale needs min < max, between -50 and 200 °C")
+    return {"temp_cold": cold, "temp_hot": hot}
+
+
+def _clean_temps(temps) -> list[dict]:
+    """Three fans x inlet/outlet: {"module": 1…64 or 0 = not used, "channel": 1…8}."""
+    if not isinstance(temps, list) or len(temps) != 3:
+        raise ValueError("Group settings: temperatures need an inlet and outlet for each of the three fans")
+    out = []
+    for i, t in enumerate(temps):
+        row = {}
+        for side in ("in", "out"):
+            pt = (t or {}).get(side) or {}
+            try:
+                mod = int(pt.get("module") or 0)
+                ch = int(pt.get("channel") or 1)
+            except (TypeError, ValueError):
+                raise ValueError(f"Group settings: fan {i + 1} temperature module / channel must be numbers")
+            if not 0 <= mod <= 64 or not 1 <= ch <= 8:
+                raise ValueError(f"Group settings: fan {i + 1} temperature: module 1 … 64 (0 = not used), channel 1 … 8")
+            row[side] = {"module": mod, "channel": ch}
+        out.append(row)
+    return out
 
 
 def set_group_master(volts: float) -> dict:

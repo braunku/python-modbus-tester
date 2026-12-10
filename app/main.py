@@ -423,7 +423,8 @@ def _group_pass() -> dict:
     model = load_models(p.fan_models)[group.SIMPLE_MODEL]
     gs = site.load()["group"]
     nodes = group.status(storage.list_nodes(), p, model, _group_scan, lambda a: _scans.pop(a, None),
-                         pool, set(runs.busy_nodes), gs["fan_ids"], gs["fan_hold_s"], gs["fan_delay_s"])
+                         pool, set(runs.busy_nodes), gs["fan_ids"], gs["fan_hold_s"], gs["fan_delay_s"],
+                         gs.get("temps"))
     return {"nodes": nodes, "pass_end": time.time(),
             "fans": [{"name": f"Fan {i + 1}", "id": sid} for i, sid in enumerate(gs["fan_ids"])]}
 
@@ -437,10 +438,12 @@ def _group_enabled():
 
 
 @app.get("/api/group/status")
-def group_status(fresh: bool = False):
-    """Latest background reading. fresh=1 waits for a pass that starts after this request."""
+def group_status(fresh: bool = False, client: str = "", auto: bool = True):
+    """Latest background reading. fresh=1 waits for a pass that starts after this request.
+    client / auto: the browser's id and its "Auto refresh" box; with no browser on auto the
+    poller stays quiet."""
     _group_enabled()
-    group_poller.touch()
+    group_poller.touch(client[:64], auto)
     if fresh:
         group_poller.wait_fresh()
     elif group_poller.snapshot is None:
@@ -452,13 +455,13 @@ def group_status(fresh: bool = False):
     nxt = group_poller.next_at
     return {**snap, "master_volts": site.load().get("group_master_volts"), "settings": gs,
             "timestamp": now, "reading": group_poller.running, "error": group_poller.last_error,
-            "next_in": None if nxt is None or group_poller.running else round(max(0.0, nxt - now), 1)}
+            "next_in": None if nxt is None or group_poller.running else round(max(0.0, nxt - now), 1),
+            "auto": group_poller.auto}
 
 
 @app.post("/api/group/refresh")
 def group_refresh():
     _group_enabled()
-    group_poller.touch()
     group_poller.refresh()
     return {"ok": True}
 
@@ -482,7 +485,8 @@ def group_master(body: MasterIn):
     results = group.write_master(storage.list_nodes(), body.volts, _group_scan,
                                  lambda a: _scans.pop(a, None), pool, set(runs.busy_nodes))
     site.set_group_master(body.volts)
-    group_poller.refresh()                # read the fans again with the new setpoint
+    if group_poller.auto:                 # read the fans again with the new setpoint
+        group_poller.refresh()            # (auto refresh off: the page asks for one pass itself)
     return {"volts": round(body.volts, 3), "results": results,
             "ok": sum(1 for r in results if r["ok"]), "total": len(results)}
 

@@ -123,7 +123,13 @@ const I18N_DICT = /*DICT*/{
     "restarting… {s} s": "正在重启… {s} 秒", "Restart the coupler (software reset over Modbus TCP)": "重启耦合器（通过 Modbus TCP 软件复位）",
     "Reboot": "重启", "Reboot the coupler of {name} ({address})?": "重启 {name}（{address}）的耦合器？",
     "All outputs go to 0 while it restarts, including the 0–10 V fan output. Set the master fan speed again afterwards if needed.": "重启期间所有输出变为 0，包括 0–10 V 风扇输出。如有需要，之后请重新设置主风扇转速。", "{name} is back online after {s} s": "{name} 已在 {s} 秒后恢复在线",
-    "{name} did not come back within {s} s": "{name} 在 {s} 秒内未恢复"
+    "{name} did not come back within {s} s": "{name} 在 {s} 秒内未恢复",
+    "Auto refresh off": "自动刷新已关闭",
+    "Fan temperatures": "风扇温度", "Inlet": "进风",
+    "Outlet": "出风", "module · channel": "模块 · 通道",
+    "Analog input module (K-bus position, 1 = first module after the coupler) and channel of each fan's inlet and outlet temperature. – = not used.": "每个风扇进风和出风温度所在的模拟量输入模块（K-bus 位置，1 = 耦合器后的第一个模块）和通道。– = 不使用。", "not used": "不使用",
+    "module {m} ch {c}": "模块 {m} 通道 {c}",
+    "RTD scale": "RTD 刻度", "min": "最小", "max": "最大", "Color scale of the fan temperatures: green at min and below, red at max and above, a gradient in between.": "风扇温度的颜色刻度：最小值及以下为绿色，最大值及以上为红色，中间为渐变色。"
   },
   "de": {
     "Digital input, {n} ch": "Digitaleingang, {n} Kanäle", "Digital output, {n} ch": "Digitalausgang, {n} Kanäle", "Digital I/O, {n} bit": "Digital-E/A, {n} Bit",
@@ -239,7 +245,13 @@ const I18N_DICT = /*DICT*/{
     "restarting… {s} s": "Neustart… {s} s", "Restart the coupler (software reset over Modbus TCP)": "Koppler neu starten (Software-Reset über Modbus TCP)",
     "Reboot": "Neustart", "Reboot the coupler of {name} ({address})?": "Koppler von {name} ({address}) neu starten?",
     "All outputs go to 0 while it restarts, including the 0–10 V fan output. Set the master fan speed again afterwards if needed.": "Während des Neustarts gehen alle Ausgänge auf 0, auch der 0–10-V-Lüfterausgang. Danach bei Bedarf die Master-Lüfterdrehzahl erneut setzen.", "{name} is back online after {s} s": "{name} ist nach {s} s wieder online",
-    "{name} did not come back within {s} s": "{name} ist nach {s} s nicht wieder erreichbar"
+    "{name} did not come back within {s} s": "{name} ist nach {s} s nicht wieder erreichbar",
+    "Auto refresh off": "Automatische Aktualisierung aus",
+    "Fan temperatures": "Lüftertemperaturen", "Inlet": "Zuluft",
+    "Outlet": "Abluft", "module · channel": "Modul · Kanal",
+    "Analog input module (K-bus position, 1 = first module after the coupler) and channel of each fan's inlet and outlet temperature. – = not used.": "Analogeingangsmodul (K-Bus-Position, 1 = erstes Modul nach dem Koppler) und Kanal der Zu- und Ablufttemperatur jedes Lüfters. – = nicht verwendet.", "not used": "nicht verwendet",
+    "module {m} ch {c}": "Modul {m} Kanal {c}",
+    "RTD scale": "RTD-Skala", "min": "min", "max": "max", "Color scale of the fan temperatures: green at min and below, red at max and above, a gradient in between.": "Farbskala der Lüftertemperaturen: grün bis zum Minimum, rot ab dem Maximum, dazwischen ein Farbverlauf."
   },
   "es": {
     "Digital input, {n} ch": "Entrada digital, {n} canales", "Digital output, {n} ch": "Salida digital, {n} canales", "Digital I/O, {n} bit": "E/S digital, {n} bits",
@@ -355,7 +367,13 @@ const I18N_DICT = /*DICT*/{
     "restarting… {s} s": "reiniciando… {s} s", "Restart the coupler (software reset over Modbus TCP)": "Reiniciar el acoplador (reset por software vía Modbus TCP)",
     "Reboot": "Reiniciar", "Reboot the coupler of {name} ({address})?": "¿Reiniciar el acoplador de {name} ({address})?",
     "All outputs go to 0 while it restarts, including the 0–10 V fan output. Set the master fan speed again afterwards if needed.": "Durante el reinicio todas las salidas pasan a 0, incluida la salida 0–10 V de los ventiladores. Después, vuelva a enviar la velocidad maestra si hace falta.", "{name} is back online after {s} s": "{name} vuelve a estar en línea tras {s} s",
-    "{name} did not come back within {s} s": "{name} no volvió en {s} s"
+    "{name} did not come back within {s} s": "{name} no volvió en {s} s",
+    "Auto refresh off": "Actualización automática desactivada",
+    "Fan temperatures": "Temperaturas de ventiladores", "Inlet": "Entrada",
+    "Outlet": "Salida", "module · channel": "módulo · canal",
+    "Analog input module (K-bus position, 1 = first module after the coupler) and channel of each fan's inlet and outlet temperature. – = not used.": "Módulo de entrada analógica (posición en el K-bus, 1 = primer módulo tras el acoplador) y canal de la temperatura de entrada y salida de cada ventilador. – = no se usa.", "not used": "no se usa",
+    "module {m} ch {c}": "módulo {m} canal {c}",
+    "RTD scale": "Escala RTD", "min": "mín", "max": "máx", "Color scale of the fan temperatures: green at min and below, red at max and above, a gradient in between.": "Escala de colores de las temperaturas: verde en el mínimo o por debajo, rojo en el máximo o por encima, degradado entre ambos."
   }
 }/*END*/;
 

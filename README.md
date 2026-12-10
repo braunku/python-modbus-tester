@@ -144,8 +144,13 @@ The fans are read one after another over the node's 750-652 with the speed-only 
 * **Setup page → Group mode:** turn the page on/off, the refresh rate (1–60 s), the 0–10 V ↔ rpm scaling of the
   master command (empty = enter volts), the three fan Modbus IDs (default 11, 12, 13) and the color limits
   (default 5 % / 15 %).
+* **Fan temperatures:** under each fan speed, inlet → outlet temperature from the node's analog inputs
+  (Setup: module position + channel per fan; defaults fan 1 mod 2 ch 4 → mod 2 ch 1, fan 2 mod 3 ch 1 → mod 2 ch 2,
+  fan 3 mod 3 ch 2 → mod 2 ch 3). Colored green → red over the RTD scale min … max (Setup, default 20 … 60 °C); hover for ΔT.
 * **Background reading:** the server reads the fans in the background and keeps the last result; every open
   Group page shows that same result. Each fan shows ✓ / ✗ counters of successful and failed Modbus reads.
+  The server only reads continuously while at least one browser has **Auto refresh** ticked; with it off
+  everywhere it is quiet, and *Refresh now* (or sending a master speed) reads the fleet exactly once.
 
 **Several browsers at once:** the Group page never multiplies the traffic. Live I/O and fan auto-read on the
 Node I/O page are shared too: browsers asking for the same node (or the same fan) at the same time get one
