@@ -30,6 +30,7 @@ under the *sensor diagnostics* step and count **Sensor faults** in the summary, 
 | Modules | Detected from the data word (default process image) |
 |---|---|
 | RTD 750-461, 750-460, 750-464, 750-450, 750-451 | ≥ 8500 (850.0 °C limit) = open sensor / broken wire; ≤ −2000 (−200.0 °C) = short circuit / underrange |
+| RTD 750-463 (Pt1000, −30 … +150 °C) | ≥ 1500 (150.0 °C limit) = open sensor / broken wire; ≤ −300 (−30.0 °C) = short circuit / underrange. *Inferred from the 750-464 manual; check once with an open channel on a real module.* |
 | 4–20 mA 750-454, 750-455 | value 0x0003 with bits 0+1 set = below 4 mA / broken wire; bit 0 set near full scale = overrange |
 
 Other 4–20 mA modules can be added with `module_overrides: {"750-466": {diag: lowbits_4_20}}` once you've confirmed

@@ -257,7 +257,7 @@ function cardHtml(m) {
     body += `<table class="io"><tr><th>${t("Ch")}</th><th>${t("Raw")}</th><th>Hex</th><th>${t("Value")}</th>${m.diag ? `<th>${t("Sensor")}</th>` : ""}</tr>${Array.from({ length: m.in_words }, (_, i) =>
       `<tr id="air-${m.position}-${i}"><td>${i + 1}</td><td class="num" id="ai-${m.position}-${i}">–</td><td class="num" id="aih-${m.position}-${i}"></td>
        <td id="aie-${m.position}-${i}"></td>${m.diag ? `<td id="aid-${m.position}-${i}" class="muted">–</td>` : ""}</tr>`).join("")}</table>
-      ${m.diag ? `<div class="muted" style="font-size:11px;margin-top:4px">${t("Broken-wire / short-circuit detection:")} ${m.diag === "rtd" ? t("RTD (850 °C / −200 °C limit)") : t("4–20 mA status bits")}</div>` : ""}`;
+      ${m.diag ? `<div class="muted" style="font-size:11px;margin-top:4px">${t("Broken-wire / short-circuit detection:")} ${m.diag === "rtd" ? t("RTD (850 °C / −200 °C limit)") : m.diag === "rtd_150" ? t("RTD (150 °C / −30 °C limit)") : t("4–20 mA status bits")}</div>` : ""}`;
   }
   if (m.kind === "AO") {
     body += `<table class="io"><tr><th>${t("Ch")}</th><th>${t("Output (raw)")}</th><th>${t("Value")}</th><th>${t("Force")}</th></tr>${Array.from({ length: m.out_words }, (_, i) =>

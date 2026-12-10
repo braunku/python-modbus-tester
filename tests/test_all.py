@@ -262,6 +262,11 @@ def test_channel_diag_rules():
     assert channel_diag(0x8001, "rtd")["code"] == "short"
     assert channel_diag(0xF830, "rtd")["code"] == "short"        # -2000 = -200.0 degC limit
     assert channel_diag(235, "rtd") is None                       # 23.5 degC
+    assert channel_diag(1500, "rtd_150")["code"] == "wire_break"   # 750-463: 150.0 degC limit
+    assert channel_diag(0xFED4, "rtd_150")["code"] == "short"      # -300 = -30.0 degC limit
+    assert channel_diag(1499, "rtd_150") is None
+    assert channel_diag(0xFED5, "rtd_150") is None                 # -29.9 degC
+    assert channel_diag(235, "rtd_150") is None
     assert channel_diag(0x0003, "lowbits_4_20")["code"] == "wire_break"
     assert channel_diag(0x7FFB, "lowbits_4_20")["code"] == "overrange"
     assert channel_diag(0x7FF9, "lowbits_4_20")["code"] == "overrange"
@@ -368,3 +373,16 @@ def test_ui_translations_complete():
         for k in keys:   # placeholders must survive translation
             import re
             assert sorted(re.findall(r"{\w+}", k)) == sorted(re.findall(r"{\w+}", d[lang][k])), (lang, k)
+
+
+def test_750_463_catalog_and_simulated_open_channel():
+    from app.catalog import channel_diag
+    m = decode_module(1, 463)
+    assert (m.kind, m.channels, m.in_words, m.out_words, m.diag) == ("AI", 4, 4, 0, "rtd_150")
+    node = sim.Node(1, layout=[sim.key_to_code("750-463")], fan_ao={})
+    node.faults = {"open_rtd": (1, 3)}
+    node.tick()
+    raws = node.inp[:4]
+    assert raws[2] == 1500
+    assert channel_diag(raws[2], "rtd_150")["code"] == "wire_break"
+    assert all(channel_diag(r, "rtd_150") is None for i, r in enumerate(raws) if i != 2)

@@ -153,6 +153,8 @@ class SerialModule:
         return add_crc(bytes([fan.slave, fc | 0x80, 1]))
 
 
+RTD_OPEN = {"rtd": 8500, "rtd_150": 1500}   # raw value of an open RTD channel (850.0 / 150.0 degC)
+
 DEFAULT_FAN_AO = {1: (7, 2), 2: (7, 3), 3: (7, 4)}   # fan slave -> (AO module position, channel)
 
 
@@ -234,15 +236,15 @@ class Node:
         temp_n = 0
         for m in self.modules:
             if m.kind == "AI":
-                temperature = m.diag == "rtd" or m.scaling.get("scale") == 0.1
+                temperature = m.diag in RTD_OPEN or m.scaling.get("scale") == 0.1
                 for ch in range(m.in_words):
                     fault = (m.position, ch + 1)
                     if temperature:
                         temp_n += 1
                         temp = 21.5 + temp_n * 2.0 + 0.3 * math.sin(t / 7 + temp_n) - self.cooling
                         raw = int(temp * 10) & 0xFFFF
-                        if self.faults.get("open_rtd") == fault and m.diag == "rtd":
-                            raw = 8500            # WAGO RTD: open sensor -> limited to 850.0 degC
+                        if self.faults.get("open_rtd") == fault and m.diag in RTD_OPEN:
+                            raw = RTD_OPEN[m.diag]  # WAGO RTD: open sensor -> value held at the range top
                     else:
                         frac = 0.20 + 0.15 * self.pump - 0.04 * ch + 0.005 * math.sin(t / 3 + ch)
                         raw = int(frac * 32767)

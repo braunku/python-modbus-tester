@@ -46,7 +46,7 @@ class CatalogEntry:
     eng_zero: float = 0.0
     signed: bool = False       # raw is a signed 16 bit value
     scale: float = 0.0         # alternative: eng = raw * scale (e.g. RTD 0.1 degC)
-    diag: str = ""             # sensor diagnostics in the data word: "rtd" | "lowbits_4_20" | ""
+    diag: str = ""             # sensor diagnostics in the data word: "rtd" | "rtd_150" | "lowbits_4_20" | ""
 
 
 def _ai(ch, desc, unit="", raw_full=0x7FFF, eng_full=0.0, eng_zero=0.0, signed=False, scale=0.0, diag=""):
@@ -72,6 +72,7 @@ CATALOG: dict[int, CatalogEntry] = {
     460: _ai(4, "4AI RTD Pt100", "°C", signed=True, scale=0.1, diag="rtd"),
     461: _ai(2, "2AI RTD Pt100", "°C", signed=True, scale=0.1, diag="rtd"),
     462: _ai(2, "2AI thermocouple", "°C", signed=True, scale=0.1),
+    463: _ai(4, "4AI RTD Pt1000, -30…+150 °C", "°C", signed=True, scale=0.1, diag="rtd_150"),
     464: _ai(4, "2/4AI RTD (4-ch default)", "°C", signed=True, scale=0.1, diag="rtd"),
     465: _ai(2, "2AI 0-20 mA", "mA", eng_full=20.0),
     466: _ai(2, "2AI 4-20 mA", "mA", eng_full=20.0, eng_zero=4.0),
@@ -186,6 +187,11 @@ def to_signed(v: int) -> int:
 #  rtd          WAGO RTD modules, standard format, 0.1 degC: open sensor / broken wire -> overrange,
 #               value limited to 8500 (850.0 degC); short circuit / underrange -> -2000 or 0x8001.
 #               (750-461, 750-464, 750-451 manuals)
+#  rtd_150      WAGO 750-463 (4AI RTD, -30 .. +150 degC, Pt1000 default): the value is limited to the
+#               range ends like on the 750-464, so open sensor / broken wire -> 1500 (150.0 degC),
+#               short circuit / underrange -> -300 (-30.0 degC).
+#               NOTE: inferred from the 750-464 manual (Table 28) and the 750-463 data sheet range;
+#               confirm with an open channel on a real 750-463.
 #  lowbits_4_20 WAGO 4-20 mA modules: B0 and B1 set with value 0x0003 below 4 mA / wire break;
 #               B0 set at the top of the range (0x7FF9 / 0x7FFB) for overrange. (750-454, 750-455 manuals)
 def channel_diag(raw: int, diag: str) -> Optional[dict]:
@@ -197,6 +203,14 @@ def channel_diag(raw: int, diag: str) -> Optional[dict]:
         if v <= -2000:
             return {"code": "short", "text": "Short circuit / underrange",
                     "detail": "RTD reads the -200 °C limit: sensor or wiring short-circuited"}
+    elif diag == "rtd_150":
+        v = to_signed(raw)
+        if v >= 1500:
+            return {"code": "wire_break", "text": "Broken wire / sensor open",
+                    "detail": "RTD reads the 150 °C limit (overrange): open sensor or broken wire"}
+        if v <= -300:
+            return {"code": "short", "text": "Short circuit / underrange",
+                    "detail": "RTD reads the -30 °C limit: sensor or wiring short-circuited"}
     elif diag == "lowbits_4_20":
         if raw & 0x3 == 0x3 and raw < 0x4000:
             return {"code": "wire_break", "text": "Broken wire / below 4 mA",
