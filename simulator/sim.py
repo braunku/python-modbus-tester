@@ -20,6 +20,9 @@ import time
 from app.catalog import build_process_image, decode_module
 from app.rtu import add_crc, check_crc
 
+REBOOT_S = 4.0                       # simulated restart time after a software reset
+
+
 # Same layout as config/default_profile.yaml
 LAYOUT = [
     0x8801,  # DI8   (e.g. 750-430)
@@ -185,6 +188,7 @@ class Node:
         self.img = build_process_image(self.modules)
         self.inp = [0] * max(1, self.img["total_in_words"])
         self.out = [0] * max(1, self.img["total_out_words"])
+        self.reboot_until = 0.0          # software reset (0x2040): offline until then
         self.fan_ao = dict(fan_ao or DEFAULT_FAN_AO)
         fans = {}
         for s in sorted({1, 2, 3} | set(self.fan_ao)):
@@ -368,6 +372,10 @@ class Node:
             self.out[w] = (self.out[w] | (1 << (addr % 16))) if val else (self.out[w] & ~(1 << (addr % 16)))
 
     def _write_reg(self, addr, val):
+        if addr == 0x2040 and val in (0x55AA, 0xAA55):     # software reset
+            self.out[:] = [0] * len(self.out)
+            self.reboot_until = time.time() + REBOOT_S
+            return
         if 0x200 <= addr < 0x300:
             addr -= 0x200
         if addr < len(self.out):
@@ -378,10 +386,14 @@ def _handler(node: Node):
     async def client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         try:
             while True:
+                if time.time() < node.reboot_until:       # restarting: refuse the connection
+                    return
                 hdr = await reader.readexactly(7)
                 tid, pid, length, unit = struct.unpack(">HHHB", hdr)
                 pdu = await reader.readexactly(length - 1)
                 resp = node.handle(pdu)
+                if time.time() < node.reboot_until:       # reset: drops the link without an answer
+                    return
                 writer.write(struct.pack(">HHHB", tid, pid, len(resp) + 1, unit) + resp)
                 await writer.drain()
         except (asyncio.IncompleteReadError, ConnectionError):

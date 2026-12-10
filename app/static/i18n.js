@@ -119,7 +119,11 @@ const I18N_DICT = /*DICT*/{
     "Reset counters": "重置计数器", "Set the read / fail counters of every fan back to 0": "将所有风扇的读取/失败计数器归零",
     "Version {v}": "版本 {v}", "Reading fans…": "正在读取风扇…",
     "last pass {a} s ago": "上一轮 {a} 秒前", "Last pass {a} s ago · next in {b} s": "上一轮 {a} 秒前 · {b} 秒后下一轮",
-    "Successful / failed Modbus reads of this fan": "该风扇 Modbus 读取成功/失败次数", "Counters reset": "计数器已重置"
+    "Successful / failed Modbus reads of this fan": "该风扇 Modbus 读取成功/失败次数", "Counters reset": "计数器已重置",
+    "restarting… {s} s": "正在重启… {s} 秒", "Restart the coupler (software reset over Modbus TCP)": "重启耦合器（通过 Modbus TCP 软件复位）",
+    "Reboot": "重启", "Reboot the coupler of {name} ({address})?": "重启 {name}（{address}）的耦合器？",
+    "All outputs go to 0 while it restarts, including the 0–10 V fan output. Set the master fan speed again afterwards if needed.": "重启期间所有输出变为 0，包括 0–10 V 风扇输出。如有需要，之后请重新设置主风扇转速。", "{name} is back online after {s} s": "{name} 已在 {s} 秒后恢复在线",
+    "{name} did not come back within {s} s": "{name} 在 {s} 秒内未恢复"
   },
   "de": {
     "Digital input, {n} ch": "Digitaleingang, {n} Kanäle", "Digital output, {n} ch": "Digitalausgang, {n} Kanäle", "Digital I/O, {n} bit": "Digital-E/A, {n} Bit",
@@ -231,7 +235,11 @@ const I18N_DICT = /*DICT*/{
     "Reset counters": "Zähler zurücksetzen", "Set the read / fail counters of every fan back to 0": "Lese-/Fehlerzähler aller Lüfter auf 0 setzen",
     "Version {v}": "Version {v}", "Reading fans…": "Lüfter werden gelesen…",
     "last pass {a} s ago": "letzter Durchlauf vor {a} s", "Last pass {a} s ago · next in {b} s": "Letzter Durchlauf vor {a} s · nächster in {b} s",
-    "Successful / failed Modbus reads of this fan": "Erfolgreiche / fehlgeschlagene Modbus-Lesevorgänge dieses Lüfters", "Counters reset": "Zähler zurückgesetzt"
+    "Successful / failed Modbus reads of this fan": "Erfolgreiche / fehlgeschlagene Modbus-Lesevorgänge dieses Lüfters", "Counters reset": "Zähler zurückgesetzt",
+    "restarting… {s} s": "Neustart… {s} s", "Restart the coupler (software reset over Modbus TCP)": "Koppler neu starten (Software-Reset über Modbus TCP)",
+    "Reboot": "Neustart", "Reboot the coupler of {name} ({address})?": "Koppler von {name} ({address}) neu starten?",
+    "All outputs go to 0 while it restarts, including the 0–10 V fan output. Set the master fan speed again afterwards if needed.": "Während des Neustarts gehen alle Ausgänge auf 0, auch der 0–10-V-Lüfterausgang. Danach bei Bedarf die Master-Lüfterdrehzahl erneut setzen.", "{name} is back online after {s} s": "{name} ist nach {s} s wieder online",
+    "{name} did not come back within {s} s": "{name} ist nach {s} s nicht wieder erreichbar"
   },
   "es": {
     "Digital input, {n} ch": "Entrada digital, {n} canales", "Digital output, {n} ch": "Salida digital, {n} canales", "Digital I/O, {n} bit": "E/S digital, {n} bits",
@@ -343,7 +351,11 @@ const I18N_DICT = /*DICT*/{
     "Reset counters": "Restablecer contadores", "Set the read / fail counters of every fan back to 0": "Poner a 0 los contadores de lecturas / fallos de todos los ventiladores",
     "Version {v}": "Versión {v}", "Reading fans…": "Leyendo ventiladores…",
     "last pass {a} s ago": "última pasada hace {a} s", "Last pass {a} s ago · next in {b} s": "Última pasada hace {a} s · siguiente en {b} s",
-    "Successful / failed Modbus reads of this fan": "Lecturas Modbus correctas / fallidas de este ventilador", "Counters reset": "Contadores restablecidos"
+    "Successful / failed Modbus reads of this fan": "Lecturas Modbus correctas / fallidas de este ventilador", "Counters reset": "Contadores restablecidos",
+    "restarting… {s} s": "reiniciando… {s} s", "Restart the coupler (software reset over Modbus TCP)": "Reiniciar el acoplador (reset por software vía Modbus TCP)",
+    "Reboot": "Reiniciar", "Reboot the coupler of {name} ({address})?": "¿Reiniciar el acoplador de {name} ({address})?",
+    "All outputs go to 0 while it restarts, including the 0–10 V fan output. Set the master fan speed again afterwards if needed.": "Durante el reinicio todas las salidas pasan a 0, incluida la salida 0–10 V de los ventiladores. Después, vuelva a enviar la velocidad maestra si hace falta.", "{name} is back online after {s} s": "{name} vuelve a estar en línea tras {s} s",
+    "{name} did not come back within {s} s": "{name} no volvió en {s} s"
   }
 }/*END*/;
 

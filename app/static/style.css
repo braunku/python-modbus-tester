@@ -53,6 +53,7 @@ button:hover:not(:disabled) { background: var(--btn-hover); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
 button.danger { background: transparent; border-color: var(--danger); color: var(--danger); }
+button.warn { background: transparent; border-color: var(--warn); color: var(--warn); }
 button:disabled { opacity: .5; cursor: default; }
 button.small { padding: 2px 8px; font-size: 12px; }
 .muted { color: var(--muted); }

@@ -681,3 +681,37 @@ def test_live_io_from_many_browsers_is_one_read(monkeypatch):
         client.get("/api/node/io?address=simulate")
         assert main.shared.reads == n + 2
         client.post("/api/node/outputs-off", json={"address": "simulate"})
+
+
+def test_fleet_reboot_coupler():
+    from fastapi.testclient import TestClient
+    from app import main
+    from app import storage as st
+    for n in st.list_nodes():
+        st.delete_node(n["id"])
+    st.add_node("R1", "simulate")
+    st.add_node("R2", "10.255.255.1:5999")      # offline
+    with TestClient(main.app) as client:
+        r1, r2 = st.list_nodes()
+        assert client.post(f"/api/nodes/{r1['id']}/check").json()["online"]
+        io = client.get("/api/node/io?address=simulate").json()
+        do = next(m for m in io["modules"] if m.get("do"))
+        client.post("/api/node/do", json={"address": "simulate", "module": do["position"], "channel": 1, "value": True})
+        r = client.post(f"/api/nodes/{r1['id']}/reboot")
+        assert r.status_code == 200, r.text
+        assert client.post(f"/api/nodes/{r1['id']}/check").json()["online"] is False   # restarting
+        t0 = time.time()
+        while not client.post(f"/api/nodes/{r1['id']}/check").json()["online"]:
+            assert time.time() - t0 < 15
+            time.sleep(0.5)
+        io = client.get("/api/node/io?address=simulate").json()
+        assert not any(m["do"][0] for m in io["modules"] if m.get("do"))              # outputs went to 0
+        assert client.post(f"/api/nodes/{r2['id']}/reboot").status_code == 502         # offline: error
+        assert client.post("/api/nodes/9999/reboot").status_code == 404
+        main.runs.busy_nodes.add(r1["id"])
+        try:
+            assert client.post(f"/api/nodes/{r1['id']}/reboot").status_code == 409     # under test
+        finally:
+            main.runs.busy_nodes.discard(r1["id"])
+    for n in st.list_nodes():
+        st.delete_node(n["id"])

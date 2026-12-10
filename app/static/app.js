@@ -455,7 +455,7 @@ function renderSerial(pos, inw, outw) {
 // =====================================================================
 // FLEET
 // =====================================================================
-let fleet = [], fleetStatus = {};
+let fleet = [], fleetStatus = {}, rebooting = {};   // rebooting: id -> {t0, seenOffline}
 
 async function loadFleet() {
   fleet = await api("GET", "/api/nodes");
@@ -465,8 +465,8 @@ async function loadFleet() {
 function renderFleet() {
   const sel = new Set($$("#fleet-table .sel:checked").map(c => +c.value));
   $("#fleet-table tbody").innerHTML = fleet.map(n => {
-    const s = fleetStatus[n.id];
-    const st = !s ? '<span class="badge idle">–</span>' : s.online ? `<span class="badge ok">${t("online")} ${s.ms} ms</span>`
+    const s = fleetStatus[n.id], rb = rebooting[n.id];
+    const st = rb ? `<span class="badge warn">⟳ ${t("restarting… {s} s", { s: Math.round((Date.now() - rb.t0) / 1000) })}</span>` : !s ? '<span class="badge idle">–</span>' : s.online ? `<span class="badge ok">${t("online")} ${s.ms} ms</span>`
       : `<span class="badge bad" title="${esc(s.error)}">${t("offline")}</span>`;
     const lay = !s || !s.online ? "" : s.layout_match === null ? `<span class="badge idle">${t("no profile")}</span>`
       : s.layout_match ? `<span class="badge ok">${t("OK")}</span>` : `<span class="badge bad">${t("mismatch")}</span>`;
@@ -475,6 +475,7 @@ function renderFleet() {
       <td>${s && s.online ? s.modules : ""}</td><td>${lay}</td>
       <td style="white-space:nowrap"><button class="small" data-open="${esc(n.address)}">${t("Open I/O")}</button>
         <button class="small" data-edit="${n.id}">${t("Edit")}</button>
+        <button class="small warn" data-reboot="${n.id}" ${rb ? "disabled" : ""} title="${esc(t("Restart the coupler (software reset over Modbus TCP)"))}">⟳ ${t("Reboot")}</button>
         <button class="small danger" data-del="${n.id}">✕</button></td></tr>`;
   }).join("") || `<tr><td colspan="8" class="muted">${t("No nodes yet. Add them above.")}</td></tr>`;
   $$("[data-open]").forEach(b => b.onclick = () => { showTab("node"); scanNode(b.dataset.open); });
@@ -483,6 +484,7 @@ function renderFleet() {
     if (!confirm(t("Remove {name} ({address})?", { name: n.name, address: n.address }))) return;
     fleet = await api("DELETE", "/api/nodes/" + n.id); renderFleet();
   });
+  $$("[data-reboot]").forEach(b => b.onclick = () => rebootNode(fleet.find(x => x.id === +b.dataset.reboot)));
   $$("[data-edit]").forEach(b => b.onclick = async () => {
     const n = fleet.find(x => x.id === +b.dataset.edit);
     const name = prompt(t("Name"), n.name); if (name === null) return;
@@ -514,6 +516,39 @@ $("#btn-import").onclick = async () => {
     fleet = r.nodes; renderFleet(); toast(t("{n} node(s) imported", { n: r.added }));
   } catch (e) { toast(e.message, true); }
 };
+async function rebootNode(n) {
+  if (!n || rebooting[n.id]) return;
+  if (!confirm(t("Reboot the coupler of {name} ({address})?", { name: n.name, address: n.address }) + "\n\n" +
+               t("All outputs go to 0 while it restarts, including the 0–10 V fan output. Set the master fan speed again afterwards if needed.")))
+    return;
+  try {
+    await api("POST", `/api/nodes/${n.id}/reboot`);
+  } catch (e) { return toast(e.message, true); }
+  const rb = rebooting[n.id] = { t0: Date.now(), seenOffline: false };
+  renderFleet();
+  const LIMIT_MS = 120000;
+  const finish = (r) => { rebooting[n.id] = undefined; if (r) fleetStatus[n.id] = r; renderFleet(); };
+  const step = async () => {
+    const s = (Date.now() - rb.t0) / 1000;
+    let r = null;
+    try { r = await api("POST", `/api/nodes/${n.id}/check`); } catch (e) { /* server busy: try again */ }
+    if (r && !r.online) rb.seenOffline = true;
+    // it may still answer for a moment right after the reset command: count it back once it was gone,
+    // or once enough time has passed for a real restart
+    if (r && r.online && (rb.seenOffline || s > 20)) {
+      finish(r);
+      return toast(t("{name} is back online after {s} s", { name: n.name, s: Math.round(s) }));
+    }
+    if (Date.now() - rb.t0 > LIMIT_MS) {
+      finish(r);
+      return toast(t("{name} did not come back within {s} s", { name: n.name, s: LIMIT_MS / 1000 }), true);
+    }
+    renderFleet();
+    setTimeout(step, 3000);
+  };
+  setTimeout(step, 3000);
+}
+
 let checking = false, autoCheckTimer = null;
 async function checkAllNodes(auto = false) {
   if (checking) return;            // previous round still running (offline nodes take longer)

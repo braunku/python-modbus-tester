@@ -7,7 +7,7 @@ from typing import Optional
 from .catalog import (KIND_AI, KIND_AO, KIND_DI, KIND_DIO, KIND_DO, KIND_SPECIAL,
                       KIND_UNKNOWN, Module, build_process_image, channel_diag, decode_module,
                       raw_to_eng)
-from .modbus_tcp import ModbusError, ModbusTcpClient
+from .modbus_tcp import ModbusError, ModbusExceptionResponse, ModbusTcpClient
 
 # Register addresses (WAGO 750-3xx Modbus TCP coupler register map)
 REG_MODULE_IDS = (0x2030, 0x2031, 0x2032, 0x2033)  # coupler + modules 1-64, 65-128, ...
@@ -187,6 +187,28 @@ def read_coupler_status(client: ModbusTcpClient) -> Optional[dict]:
     if code is None:
         return None
     return describe(code, arg or 0)
+
+
+REG_SOFTWARE_RESET = 0x2040     # write 0x55AA (or 0xAA55): software reset of the coupler
+RESET_KEY = 0x55AA
+
+
+def reboot_coupler(client: ModbusTcpClient) -> bool:
+    """Restart the coupler. Returns True if it acknowledged the write, False if it dropped the
+    connection first (it is restarting either way). Raises ModbusError if the node is not
+    reachable or refuses the reset."""
+    with client.lock:
+        client.read_holding_registers(0x2030, 1)          # reachable? (else: plain offline error)
+        try:
+            client.write_single_register(REG_SOFTWARE_RESET, RESET_KEY)
+            acked = True
+        except ModbusExceptionResponse as e:
+            raise ModbusError(f"coupler refused the software reset (register 0x2040): {e}") from e
+        except (ModbusError, OSError):
+            acked = False                                 # restarted before answering
+        finally:
+            client.close()                                # the old TCP connection is gone anyway
+    return acked
 
 
 def read_images(client: ModbusTcpClient, sc: NodeScan) -> tuple[list[int], list[int]]:

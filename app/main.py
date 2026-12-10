@@ -351,27 +351,57 @@ def nodes_import(body: ImportIn):
     return {"added": added, "nodes": storage.list_nodes()}
 
 
+def _check_node(n: dict, p) -> dict:
+    t0 = time.time()
+    try:
+        client = pool.get(n["address"])
+        client.timeout = min(p.modbus_timeout_s, 1.5)
+        sc = wago.scan(client, n["address"], p.module_overrides)
+        _scans[n["address"]] = sc
+        keys = sc.layout_keys()
+        return {"id": n["id"], "online": True, "modules": len(keys),
+                "layout_match": (keys == p.expected_layout) if p.expected_layout else None,
+                "warnings": sc.warnings, "ms": round((time.time() - t0) * 1000)}
+    except Exception as e:
+        return {"id": n["id"], "online": False, "error": str(e)}
+
+
+def _node(node_id: int) -> dict:
+    n = next((x for x in storage.list_nodes() if x["id"] == node_id), None)
+    if n is None:
+        raise HTTPException(404, "node not found")
+    return n
+
+
 @app.post("/api/nodes/scan-all")
 def nodes_scan_all():
     nodes = storage.list_nodes()
     p = prof.load_profile()
-
-    def one(n):
-        t0 = time.time()
-        try:
-            client = pool.get(n["address"])
-            client.timeout = min(p.modbus_timeout_s, 1.5)
-            sc = wago.scan(client, n["address"], p.module_overrides)
-            _scans[n["address"]] = sc
-            keys = sc.layout_keys()
-            return {"id": n["id"], "online": True, "modules": len(keys),
-                    "layout_match": (keys == p.expected_layout) if p.expected_layout else None,
-                    "warnings": sc.warnings, "ms": round((time.time() - t0) * 1000)}
-        except Exception as e:
-            return {"id": n["id"], "online": False, "error": str(e)}
-
     with ThreadPoolExecutor(max_workers=25) as ex:
-        return list(ex.map(one, nodes))
+        return list(ex.map(lambda n: _check_node(n, p), nodes))
+
+
+@app.post("/api/nodes/{node_id}/check")
+def nodes_check_one(node_id: int):
+    return _check_node(_node(node_id), prof.load_profile())
+
+
+@app.post("/api/nodes/{node_id}/reboot")
+def nodes_reboot(node_id: int):
+    """Software reset of the coupler (register 0x2040). Outputs drop to 0 while it restarts."""
+    n = _node(node_id)
+    if node_id in runs.busy_nodes:
+        raise HTTPException(409, f"{n['name']} is under test - stop the run first")
+    client = pool.get(n["address"])
+    client.timeout = 2.0
+    try:
+        acked = wago.reboot_coupler(client)
+    except (ModbusError, OSError) as e:
+        _err(e)
+    finally:
+        _scans.pop(n["address"], None)
+        shared.invalidate(lambda k: len(k) > 1 and k[1] == n["address"])
+    return {"ok": True, "acknowledged": acked, "address": n["address"]}
 
 
 # ---- group: fleet-wide fan speeds and master fan speed ----------------------

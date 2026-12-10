@@ -165,6 +165,7 @@ coupler read between them. A click on *Read* or writing an output always gets fr
 | 0x1020 / 0x1021 | FC3 | I/O LED error code / argument (blink code), 0 = no error; decoded in [app/coupler_errors.py](app/coupler_errors.py) |
 | 0x2010 to 0x2014 | FC3 | Firmware revision, series, item number, firmware version |
 | 0x2030 (65 words), 0x2031 to 0x2033 | FC3 | Module description: word 0 = coupler (362), then one word per module |
+| 0x2040 | FC6 | Software reset: write 0x55AA (the Fleet page's **Reboot** button). Outputs go to 0 while the coupler restarts. Taken from the 750-341/352 register maps, so confirm it on the first real 750-362 |
 
 Module ID words: complex modules return their part number (e.g. `461`). Digital modules
 return a code: bit 15 = digital, bits 8–14 = size in bits, bit 0 = input, bit 1 = output
